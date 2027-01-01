@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FlipCharm</string>
+    <string name="service_label">FlipCharm AI 참 런처</string>
+    <string name="service_description">갤럭시 Z 플립 커버 화면을 살아 움직이는 3D 음성 AI 참(Charm)으로 변신시켜 줍니다.</string>
+    <string name="pick_widget_title">추가 커버 위젯 선택</string>
+</resources>

@@ -414,16 +414,17 @@ public final class CharmAvatarView extends View {
         float cy = getHeight() / 2f;
         canvas.save();
         // Global interactive gesture transforms (360 spin, squish tickle, pet lean, sleepy slump)
-        float sx = 1f;
-        float sy = 1f;
+        float baseScale = isFullWidthSkin(skin) ? 1.0f : 1.12f;
+        float sx = baseScale;
+        float sy = baseScale;
         float extraTx = petLeanX * 14f;
         float extraTy = sleepyAmount * 14f;
         float extraRot = spinAngle + petLeanX * 8f;
         if (squishTimer > 0f) {
             float vib = (float) Math.sin(timeSec * 42f) * 3.5f;
             extraTx += vib;
-            sx = 1.16f;
-            sy = 0.84f;
+            sx *= 1.16f;
+            sy *= 0.84f;
         }
         if (sleepyAmount > 0.05f) {
             sx *= (1f + sleepyAmount * 0.07f);

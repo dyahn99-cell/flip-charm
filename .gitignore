@@ -9,3 +9,7 @@ captures/
 .cxx/
 *.keystore
 *.jks
+watchface/build/
+mac_memos.md
+mac-bridge/notes/
+mac-bridge/active_memory.json

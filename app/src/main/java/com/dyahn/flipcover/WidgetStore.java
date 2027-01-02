@@ -47,6 +47,12 @@ public final class WidgetStore {
     private static final String KEY_VOICE_MODE = "voice_mode";
     private static final String KEY_PUSH_TO_TALK = "push_to_talk";
     private static final String KEY_WEB_SEARCH = "web_search_grounding";
+    private static final String KEY_MAC_BRIDGE_URL = "mac_bridge_url";
+    private static final String KEY_MAC_TAILSCALE_URL = "mac_tailscale_url";
+    private static final String KEY_NTFY_TOPIC = "ntfy_topic";
+    private static final String KEY_CACHED_MAC_MEMORY = "cached_mac_memory";
+    private static final String KEY_LAST_MAC_RESULT = "last_mac_result";
+    private static final String KEY_LAST_EVENT_ID = "last_event_id";
 
     public static final class WidgetItem {
         public final int appWidgetId;
@@ -302,6 +308,54 @@ public final class WidgetStore {
 
     public static boolean isWebSearchEnabled(Context ctx) {
         return prefs(ctx).getBoolean(KEY_WEB_SEARCH, true);
+    }
+
+    public static String getMacBridgeUrl(Context ctx) {
+        return prefs(ctx).getString(KEY_MAC_BRIDGE_URL, CharmMacBridge.DEFAULT_LAN_URL);
+    }
+
+    public static void setMacBridgeUrl(Context ctx, String url) {
+        prefs(ctx).edit().putString(KEY_MAC_BRIDGE_URL, url != null ? url.trim() : CharmMacBridge.DEFAULT_LAN_URL).apply();
+    }
+
+    public static String getMacTailscaleUrl(Context ctx) {
+        return prefs(ctx).getString(KEY_MAC_TAILSCALE_URL, "");
+    }
+
+    public static void setMacTailscaleUrl(Context ctx, String url) {
+        prefs(ctx).edit().putString(KEY_MAC_TAILSCALE_URL, url != null ? url.trim() : "").apply();
+    }
+
+    public static String getNtfyTopic(Context ctx) {
+        return prefs(ctx).getString(KEY_NTFY_TOPIC, "");
+    }
+
+    public static void setNtfyTopic(Context ctx, String topic) {
+        prefs(ctx).edit().putString(KEY_NTFY_TOPIC, topic != null ? topic.trim() : "").apply();
+    }
+
+    public static String getCachedMacMemory(Context ctx) {
+        return prefs(ctx).getString(KEY_CACHED_MAC_MEMORY, "");
+    }
+
+    public static void setCachedMacMemory(Context ctx, String mem) {
+        prefs(ctx).edit().putString(KEY_CACHED_MAC_MEMORY, mem != null ? mem.trim() : "").apply();
+    }
+
+    public static String getLastMacResult(Context ctx) {
+        return prefs(ctx).getString(KEY_LAST_MAC_RESULT, "");
+    }
+
+    public static void setLastMacResult(Context ctx, String res) {
+        prefs(ctx).edit().putString(KEY_LAST_MAC_RESULT, res != null ? res.trim() : "").apply();
+    }
+
+    public static int getLastEventId(Context ctx) {
+        return prefs(ctx).getInt(KEY_LAST_EVENT_ID, 0);
+    }
+
+    public static void setLastEventId(Context ctx, int id) {
+        prefs(ctx).edit().putInt(KEY_LAST_EVENT_ID, id).apply();
     }
 
     public static void setWebSearchEnabled(Context ctx, boolean v) {

@@ -17,6 +17,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <uses-permission android:name="android.permission.BODY_SENSORS" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
@@ -31,6 +33,7 @@
 
     <application
         android:allowBackup="true"
+        android:usesCleartextTraffic="true"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@drawable/ic_launcher"
@@ -46,6 +49,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".WatchCharmActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
         <activity
             android:name=".VisionTriggerActivity"
@@ -70,6 +79,29 @@
         <receiver
             android:name=".MorningCallReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".CharmApprovalReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.dyahn.flipcover.ACTION_APPROVE" />
+                <action android:name="com.dyahn.flipcover.ACTION_REJECT" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".CharmTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher"
+            android:label="FlipCharm 퀵 액션"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+            <meta-data
+                android:name="androidx.wear.tiles.PREVIEW"
+                android:resource="@drawable/knit_bear_face" />
+        </service>
 
         <service
             android:name=".CharmNotificationService"

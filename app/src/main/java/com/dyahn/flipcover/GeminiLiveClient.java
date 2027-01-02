@@ -1,12 +1,15 @@
 package com.dyahn.flipcover;
 
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.AudioTrack;
 import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.LoudnessEnhancer;
 import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.Looper;
@@ -60,10 +63,28 @@ public final class GeminiLiveClient {
     private volatile int silenceTailChunks = 0;
     private volatile State currentState = State.IDLE;
     private volatile long lastAiAudioMs = 0L;
+    private volatile long lastAiPlaybackEndMs = 0L;
+    private volatile boolean aiPlaybackActive = false;
     private volatile long lastUserSpeechMs = 0L;
     private volatile long lastActivityMs = 0L;
     private volatile boolean pendingEndAfterTurn = false;
-    private static final long HANDS_FREE_SILENCE_TIMEOUT_MS = 20000L;
+    private static final long HANDS_FREE_SILENCE_TIMEOUT_MS = 35000L;
+
+    private static final class PlayItem {
+        final byte[] pcm;
+        final boolean endOfTurn;
+        final boolean stop;
+
+        private PlayItem(byte[] pcm, boolean endOfTurn, boolean stop) {
+            this.pcm = pcm;
+            this.endOfTurn = endOfTurn;
+            this.stop = stop;
+        }
+
+        static PlayItem audio(byte[] pcm) { return new PlayItem(pcm, false, false); }
+        static PlayItem turnEnd() { return new PlayItem(null, true, false); }
+        static PlayItem stopSignal() { return new PlayItem(null, false, true); }
+    }
 
     private final Runnable idleCloseTask = () -> {
         if (active && pttMode && !micGateOpen && currentState == State.IDLE) {
@@ -93,7 +114,10 @@ public final class GeminiLiveClient {
     private AudioRecord audioRecord;
     private AcousticEchoCanceler aec;
     private AudioTrack audioTrack;
-    private final LinkedBlockingQueue<byte[]> playQueue = new LinkedBlockingQueue<>(240);
+    private LoudnessEnhancer loudnessEnhancer;
+    private final LinkedBlockingQueue<PlayItem> playQueue = new LinkedBlockingQueue<>(320);
+    private final LinkedBlockingQueue<byte[]> micSendQueue = new LinkedBlockingQueue<>(60);
+    private static final byte[] MIC_STOP_MARKER = new byte[0];
     private volatile boolean needJitterPrebuffer = true;
 
     private List<String> modelChain;
@@ -122,6 +146,10 @@ public final class GeminiLiveClient {
         if (isTimer) {
             pendingMorningCallPrompt = "예약된 '" + note
                     + "' 카운트다운이 지금 막 끝났어! 주인에게 타이머가 끝났다고 1~2문장으로 바로 알려 줘.";
+            startInternal(true);
+            micGateOpen = false;
+            pendingEndAfterTurn = true;
+            return;
         } else if (isMc) {
             String todaySched = CharmCalendarTools.getBriefTodayScheduleOrEmpty(ctx);
             pendingMorningCallPrompt = "지금은 " + nowStr + "이야! 예약된 '" + note
@@ -229,11 +257,12 @@ public final class GeminiLiveClient {
             // Warm session: interrupt current AI audio & open mic gate with 0ms delay!
             pttMode = true;
             playQueue.clear();
+            aiPlaybackActive = false;
+            needJitterPrebuffer = true;
             if (audioTrack != null) {
                 try {
                     audioTrack.pause();
                     audioTrack.flush();
-                    audioTrack.play();
                 } catch (Exception ignored) {}
             }
             silenceTailChunks = 0;
@@ -269,8 +298,13 @@ public final class GeminiLiveClient {
         active = true;
         setupDone = false;
         pendingEndAfterTurn = false;
+        aiPlaybackActive = false;
+        lastAiAudioMs = 0L;
+        lastAiPlaybackEndMs = 0L;
+        lastUserSpeechMs = 0L;
         lastActivityMs = System.currentTimeMillis();
         playQueue.clear();
+        micSendQueue.clear();
 
         apiKey = WidgetStore.getGeminiApiKey(ctx).trim();
         voiceName = WidgetStore.getGeminiVoice(ctx);
@@ -377,10 +411,20 @@ public final class GeminiLiveClient {
             int pct = bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) : -1;
             String scheduledMc = CharmAlarmTools.getScheduledMorningCallSummary(ctx);
             String memBlock = CharmMemoryStore.buildMemoryPromptBlock(ctx);
-            String fullPrompt = systemPrompt + memBlock + " [현재 시각: " + nowStr
+            String macMem = WidgetStore.getCachedMacMemory(ctx);
+            String healthBlock = CharmHealthContext.getPromptSnippet();
+            CharmMacBridge.refreshActiveMemoryAsync(ctx);
+            String fullPrompt = systemPrompt + memBlock + healthBlock
+                    + (!macMem.isEmpty() ? (" [맥북 Active Memory: " + macMem + "]") : "")
+                    + " [현재 시각: " + nowStr
                     + (pct >= 0 ? (", 배터리: " + pct + "%") : "")
                     + (!scheduledMc.isEmpty() ? (", 예약 알림: " + scheduledMc) : "")
-                    + ". 알람·타이머·모닝콜·일정 조회·카톡/문자 읽기 및 답장·음악 제어·메모/장기 기억 저장 요청은 반드시 제공된 도구를 호출해 실행해. "
+                    + ". 현재 시각·날짜·요일 질문은 절대 추측하지 말고 반드시 get_current_time 도구를 호출해 답해 줘. "
+                    + "알람·타이머·모닝콜·날씨 조회·일정 조회·카톡/문자 읽기 및 답장·음악 제어·메모/장기 기억 저장 요청은 반드시 제공된 도구를 호출해 실행해. "
+                    + "특히 어느 지역이든 날씨를 물어보면 거절하지 말고 반드시 get_weather 도구를 호출해서 답해 줘. "
+                    + "최신 뉴스·주가·시세·맛집·복잡한 추론·전문 지식처럼 정확한 검색이나 깊은 생각이 필요하면 거절하지 말고 반드시 ask_smart_brain 도구를 호출해 전문가 브레인의 답을 받아 자연스럽게 말해 줘. "
+                    + "사용자가 '맥북', '안티그래비티', 'PC', '프로젝트', '코드', '컴퓨터한테 시켜' 등 맥북 에이전트 작업을 요청하면 반드시 ask_antigravity 도구를 호출하고, 진행/완료 여부를 물으면 check_antigravity_status를 호출해 줘. "
+                    + "사용자가 아이디어·회의 내용·할 일 정리·노트 기록을 말하면 capture_structured_note 도구를 호출해서 제목·핵심 요약·액션 아이템으로 구조화해 맥북 마크다운 노트에 저장해 줘. 단순 한 줄 메모는 sync_memo_to_mac도 가능해. "
                     + "사용자가 '바이바이', '뿅', '잘 자', '그만', '종료', '끊어', '이만 갈게' 등 대화를 끝내자고 하면 end_conversation 함수를 호출하고 짧게 작별 인사만 해 줘.]";
 
             JSONObject sysPart = new JSONObject();
@@ -545,6 +589,77 @@ public final class GeminiLiveClient {
                                 .put("action", new JSONObject().put("type", "STRING").put("description", "play, pause, next, previous 중 하나")))
                         .put("required", new JSONArray().put("action"))));
 
+        // 11. get_weather (Real-time weather for ANY Korean 시/구/동/읍/면/역 or global city)
+        decls.put(new JSONObject()
+                .put("name", "get_weather")
+                .put("description", "한국의 모든 시·구·동·읍·면·역 및 전 세계 어느 지역의 실시간 현재 날씨와 오늘/내일/모레 예보를 조회합니다. 날씨 질문에는 반드시 이 도구를 사용하세요.")
+                .put("parameters", new JSONObject()
+                        .put("type", "OBJECT")
+                        .put("properties", new JSONObject()
+                                .put("location", new JSONObject().put("type", "STRING").put("description", "조회할 지역명 (예: 서울, 강남구, 분당, 판교동, 부산 해운대, 제주 애월, 도쿄)"))
+                                .put("days_ahead", new JSONObject().put("type", "INTEGER").put("description", "0=현재/오늘, 1=내일, 2=모레")))
+                        .put("required", new JSONArray().put("location"))));
+
+        // 12. get_current_time (Exact live device clock — prevents stale/UTC/hallucinated time)
+        decls.put(new JSONObject()
+                .put("name", "get_current_time")
+                .put("description", "휴대폰의 정확한 현재 시각(오전/오후 시·분), 날짜, 요일을 실시간으로 가져옵니다. 몇 시인지, 오늘 며칠인지, 무슨 요일인지 물을 때 반드시 이 도구를 호출하세요.")
+                .put("parameters", new JSONObject()
+                        .put("type", "OBJECT")
+                        .put("properties", new JSONObject())));
+
+        // 13. ask_smart_brain (Delegates complex reasoning or live web search to Gemini 2.5 Flash / Groq 120B)
+        decls.put(new JSONObject()
+                .put("name", "ask_smart_brain")
+                .put("description", "최신 뉴스·주가·시세·맛집·지역 정보 검색(mode=search, Gemini 2.5 Flash+Google검색)이나 복잡한 추론·분석·코딩(mode=deep, Groq 120B/Flash)을 상위 전문가 모델에 위임해 정확한 답을 가져옵니다.")
+                .put("parameters", new JSONObject()
+                        .put("type", "OBJECT")
+                        .put("properties", new JSONObject()
+                                .put("question", new JSONObject().put("type", "STRING").put("description", "전문가 모델에 물어볼 명확한 한국어 질문"))
+                                .put("mode", new JSONObject().put("type", "STRING").put("description", "search(최신 웹검색) 또는 deep(깊은 추론/분석)")))
+                        .put("required", new JSONArray().put("question"))));
+
+        // 14. ask_antigravity (Sends real autonomous task/question to MacBook Antigravity agent!)
+        decls.put(new JSONObject()
+                .put("name", "ask_antigravity")
+                .put("description", "사용자의 맥북에서 실행 중인 Antigravity 에이전트에게 실제 코딩·파일 조회·리서치·명령 실행·작업을 지시하고 결과를 받아옵니다.")
+                .put("parameters", new JSONObject()
+                        .put("type", "OBJECT")
+                        .put("properties", new JSONObject()
+                                .put("task", new JSONObject().put("type", "STRING").put("description", "맥북 Antigravity에 전달할 구체적인 작업 또는 질문")))
+                        .put("required", new JSONArray().put("task"))));
+
+        // 15. check_antigravity_status (Checks latest MacBook Antigravity task status & reply)
+        decls.put(new JSONObject()
+                .put("name", "check_antigravity_status")
+                .put("description", "방금 맥북 Antigravity에 보낸 작업이 끝났는지 상태와 결과를 확인합니다.")
+                .put("parameters", new JSONObject()
+                        .put("type", "OBJECT")
+                        .put("properties", new JSONObject())));
+
+        // 16. sync_memo_to_mac (Appends voice memo directly to MacBook markdown note)
+        decls.put(new JSONObject()
+                .put("name", "sync_memo_to_mac")
+                .put("description", "사용자가 말한 간단한 한 줄 메모를 맥북의 메모 파일(mac_memos.md)에 즉시 저장합니다.")
+                .put("parameters", new JSONObject()
+                        .put("type", "OBJECT")
+                        .put("properties", new JSONObject()
+                                .put("text", new JSONObject().put("type", "STRING").put("description", "맥북에 저장할 메모 내용")))
+                        .put("required", new JSONArray().put("text"))));
+
+        // 17. capture_structured_note (Phase 2: Structured Markdown + Action Items on MacBook)
+        decls.put(new JSONObject()
+                .put("name", "capture_structured_note")
+                .put("description", "사용자가 말한 아이디어·회의 내용·할 일을 제목, 핵심 요약, 액션 아이템(체크리스트)으로 구조화해 맥북 일일 마크다운 노트와 Active Memory에 저장합니다.")
+                .put("parameters", new JSONObject()
+                        .put("type", "OBJECT")
+                        .put("properties", new JSONObject()
+                                .put("title", new JSONObject().put("type", "STRING").put("description", "노트 제목 (15자 이내 핵심)"))
+                                .put("content", new JSONObject().put("type", "STRING").put("description", "핵심 요약 내용"))
+                                .put("action_items", new JSONObject().put("type", "STRING").put("description", "실행할 할 일 목록 (쉼표로 구분, 없으면 빈 문자열)"))
+                                .put("category", new JSONObject().put("type", "STRING").put("description", "idea, meeting, todo, memo 중 하나")))
+                        .put("required", new JSONArray().put("title").put("content"))));
+
         return decls;
     }
 
@@ -623,6 +738,45 @@ public final class GeminiLiveClient {
                     } else if ("control_music".equals(name)) {
                         result = CharmNotificationService.controlMedia(args.optString("action", "pause"));
                         hudBadge = "🎵 음악 제어됨";
+                    } else if ("get_weather".equals(name)) {
+                        result = CharmWeatherTools.getWeather(
+                                args.optString("location", "서울"),
+                                args.optInt("days_ahead", 0));
+                        hudBadge = "🌤 날씨 확인 중";
+                    } else if ("get_current_time".equals(name)) {
+                        result = "현재 시각은 "
+                                + new SimpleDateFormat("yyyy년 M월 d일 EEEE a h시 m분", Locale.KOREAN).format(new Date())
+                                + "입니다.";
+                        hudBadge = "🕒 시각 확인";
+                    } else if ("ask_smart_brain".equals(name)) {
+                        String q = args.optString("question", "");
+                        String m = args.optString("mode", "search");
+                        boolean useGroq = "deep".equalsIgnoreCase(m) && !WidgetStore.getGroqApiKey(ctx).trim().isEmpty();
+                        setState(State.THINKING, useGroq ? "⚡ GROQ 브레인 호출 중..." : "⚡ FLASH 검색 브레인 호출 중...");
+                        result = CharmSmartBrain.ask(ctx, q, m);
+                        hudBadge = useGroq ? "⚡ GROQ 응답 완료" : "⚡ FLASH 검색 완료";
+                    } else if ("ask_antigravity".equals(name)) {
+                        String task = args.optString("task", "");
+                        setState(State.THINKING, "🖥 MAC 에이전트 작업 중...");
+                        result = CharmMacBridge.askAntigravity(ctx, task);
+                        hudBadge = "🖥 MAC 응답 완료";
+                    } else if ("check_antigravity_status".equals(name)) {
+                        setState(State.THINKING, "🖥 MAC 상태 확인 중...");
+                        result = CharmMacBridge.checkStatus(ctx);
+                        hudBadge = "🖥 MAC 상태 확인";
+                    } else if ("sync_memo_to_mac".equals(name)) {
+                        String txt = args.optString("text", "");
+                        CharmMemoryStore.addNote(ctx, txt);
+                        result = CharmMacBridge.syncMemo(ctx, txt);
+                        hudBadge = "🖥 MAC 메모 저장!";
+                    } else if ("capture_structured_note".equals(name)) {
+                        String title = args.optString("title", "음성 노트");
+                        String content = args.optString("content", "");
+                        String actions = args.optString("action_items", "");
+                        String cat = args.optString("category", "idea");
+                        setState(State.THINKING, "📝 맥북 노트 정리 중...");
+                        result = CharmMacBridge.captureStructuredNote(ctx, title, content, actions, cat);
+                        hudBadge = "📝 노트 구조화 완료!";
                     } else {
                         result = "지원하지 않는 도구입니다: " + name;
                         hudBadge = "";
@@ -661,8 +815,17 @@ public final class GeminiLiveClient {
                 setupDone = true;
                 lastActivityMs = System.currentTimeMillis();
                 Log.i(TAG, "Gemini Live setupComplete!");
-                setState(State.LISTENING, pttMode ? "듣는 중... (떼면 전송)" : "듣고 있어요 ✦");
+                String mcPrompt = pendingMorningCallPrompt;
+                pendingMorningCallPrompt = null;
+                if (mcPrompt != null && !mcPrompt.isEmpty()) {
+                    setState(State.THINKING, mcPrompt.contains("타이머") ? "⏱ 타이머 종료!" : "☀️ 모닝콜 시작!");
+                } else if (pttMode && !micGateOpen) {
+                    setState(State.THINKING, "생각하는 중...");
+                } else {
+                    setState(State.LISTENING, pttMode ? "듣는 중... (떼면 전송)" : "듣고 있어요 ✦");
+                }
                 startPlaybackLoop();
+                startMicSendLoop();
                 startMicLoop(false);
                 if (!pttMode) {
                     mainHandler.removeCallbacks(handsFreeTimeoutChecker);
@@ -675,8 +838,6 @@ public final class GeminiLiveClient {
                 if (qImg != null) {
                     dispatchVisionFrame(qImg, qPrompt);
                 }
-                String mcPrompt = pendingMorningCallPrompt;
-                pendingMorningCallPrompt = null;
                 if (mcPrompt != null && !mcPrompt.isEmpty()) {
                     dispatchMorningCallCue(mcPrompt);
                 }
@@ -737,6 +898,8 @@ public final class GeminiLiveClient {
                     flushUserTranscript();
                     flushAiTranscript();
                     playQueue.clear();
+                    aiPlaybackActive = false;
+                    lastAiPlaybackEndMs = System.currentTimeMillis();
                     needJitterPrebuffer = true;
                     if (audioTrack != null) {
                         try {
@@ -764,9 +927,10 @@ public final class GeminiLiveClient {
                                     if (currentState != State.SPEAKING) {
                                         setState(State.SPEAKING, "말하는 중...");
                                     }
-                                    if (!playQueue.offer(pcm)) {
+                                    PlayItem item = PlayItem.audio(pcm);
+                                    if (!playQueue.offer(item)) {
                                         playQueue.poll();
-                                        playQueue.offer(pcm);
+                                        playQueue.offer(item);
                                     }
                                 }
                             }
@@ -779,31 +943,43 @@ public final class GeminiLiveClient {
                     flushAiTranscript();
                     CharmMemoryStore.addXp(ctx, 10);
                     lastActivityMs = System.currentTimeMillis();
-                    needJitterPrebuffer = true;
-                    if (pendingEndAfterTurn) {
-                        pendingEndAfterTurn = false;
-                        scheduleGracefulEndAfterPlayback();
-                        return;
+                    // Enqueue turnEnd AFTER all queued audio chunks so playback finishes smoothly
+                    // without mid-sentence prebuffer stalls or premature mic unmuting!
+                    PlayItem endItem = PlayItem.turnEnd();
+                    if (!playQueue.offer(endItem)) {
+                        playQueue.poll();
+                        playQueue.offer(endItem);
                     }
-                    mainHandler.postDelayed(() -> {
-                        if (active && System.currentTimeMillis() - lastAiAudioMs > 350L) {
-                            if (pttMode && !micGateOpen) {
-                                // Keep WebSocket warm for 60s so next PTT press is instant (0ms)!
-                                setState(State.IDLE, "");
-                                postLevels(0f, 0f);
-                                mainHandler.removeCallbacks(idleCloseTask);
-                                mainHandler.postDelayed(idleCloseTask, 60000L);
-                            } else {
-                                lastActivityMs = System.currentTimeMillis();
-                                setState(State.LISTENING, "듣고 있어요 ✦");
-                                postLevels(0f, 0f);
-                            }
-                        }
-                    }, 420L);
                 }
             }
         } catch (Exception e) {
             Log.w(TAG, "Parse server message error", e);
+        }
+    }
+
+    private void startMicSendLoop() {
+        new Thread(() -> {
+            try { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO); } catch (Exception ignored) {}
+            try {
+                while (active) {
+                    byte[] pkt = micSendQueue.take();
+                    if (!active || pkt == MIC_STOP_MARKER || pkt.length == 0) break;
+                    SimpleWebSocket targetWs = ws;
+                    if (targetWs != null && targetWs.isOpen() && setupDone) {
+                        sendAudioChunk(targetWs, pkt, pkt.length);
+                    }
+                }
+            } catch (InterruptedException ignored) {
+            } catch (Exception e) {
+                Log.w(TAG, "Mic send loop error", e);
+            }
+        }, "FlipCharm-MicSend").start();
+    }
+
+    private void enqueueMicBytes(byte[] data) {
+        if (!micSendQueue.offer(data)) {
+            micSendQueue.poll();
+            micSendQueue.offer(data);
         }
     }
 
@@ -814,14 +990,28 @@ public final class GeminiLiveClient {
                     MIC_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT);
-            int bufSize = Math.max(minBuf * 2, 3200);
+            // Generous ~400ms capture buffer prevents mic drops during transient CPU spikes
+            int bufSize = Math.max(minBuf * 4, 12800);
             try {
+                boolean isWatch = ctx.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH);
+                int audioSrc = isWatch
+                        ? MediaRecorder.AudioSource.VOICE_RECOGNITION
+                        : MediaRecorder.AudioSource.VOICE_COMMUNICATION;
                 audioRecord = new AudioRecord(
-                        MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                        audioSrc,
                         MIC_RATE,
                         AudioFormat.CHANNEL_IN_MONO,
                         AudioFormat.ENCODING_PCM_16BIT,
                         bufSize);
+                if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED && isWatch) {
+                    try { audioRecord.release(); } catch (Exception ignored) {}
+                    audioRecord = new AudioRecord(
+                            MediaRecorder.AudioSource.MIC,
+                            MIC_RATE,
+                            AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                            bufSize);
+                }
                 if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED) {
                     stopInternal(State.ERROR, "마이크 권한 필요");
                     return;
@@ -834,11 +1024,25 @@ public final class GeminiLiveClient {
                 }
                 audioRecord.startRecording();
 
-                // 80ms chunks = 2560 bytes at 16kHz 16-bit mono
-                byte[] chunk = new byte[2560];
+                // 40ms chunks = 1280 bytes at 16kHz 16-bit mono -> lower latency & smoother VAD
+                byte[] chunk = new byte[1280];
+                byte[] silenceChunk = new byte[1280];
+                int mutedSilenceTick = 0;
                 while (active && audioRecord != null) {
                     int read = audioRecord.read(chunk, 0, chunk.length);
                     if (read <= 0) continue;
+
+                    // Wrist microphone is ~30-40cm from mouth: apply clean 2.2x software gain boost on Wear OS
+                    if (isWatch) {
+                        for (int i = 0; i + 1 < read; i += 2) {
+                            int s = (short) ((chunk[i] & 0xFF) | (chunk[i + 1] << 8));
+                            s = (int) (s * 2.2f);
+                            if (s > 32767) s = 32767;
+                            else if (s < -32768) s = -32768;
+                            chunk[i] = (byte) (s & 0xFF);
+                            chunk[i + 1] = (byte) ((s >> 8) & 0xFF);
+                        }
+                    }
 
                     float rms = computeRms(chunk, read);
                     if (demoOnly) {
@@ -847,31 +1051,38 @@ public final class GeminiLiveClient {
                         if (pttMode && !micGateOpen) {
                             if (silenceTailChunks > 0 && ws != null && ws.isOpen() && setupDone) {
                                 silenceTailChunks--;
-                                byte[] zeros = new byte[read];
-                                sendAudioChunk(zeros, read);
+                                enqueueMicBytes(read == silenceChunk.length ? silenceChunk : new byte[read]);
                             }
                             continue;
                         }
-                        // Hands-free echo guard: mute mic upload while AI speaker is talking (+550ms tail)
-                        // so the AI never hears its own voice and thinks you copied it!
-                        if (!pttMode && (currentState == State.SPEAKING
-                                || (lastAiAudioMs > 0 && System.currentTimeMillis() - lastAiAudioMs < 550L))) {
+                        long now = System.currentTimeMillis();
+                        // Hands-free echo guard synchronized ONLY to ACTUAL speaker playback (+320ms tail),
+                        // NEVER to currentState==SPEAKING (so late outputTranscription packets never lock the mic!)
+                        boolean speakerBusy = !pttMode && (aiPlaybackActive
+                                || (lastAiPlaybackEndMs > 0 && now - lastAiPlaybackEndMs < 320L));
+                        if (speakerBusy) {
+                            mutedSilenceTick++;
+                            if (mutedSilenceTick % 5 == 0 && ws != null && ws.isOpen() && setupDone) {
+                                enqueueMicBytes(read == silenceChunk.length ? silenceChunk : new byte[read]);
+                            }
                             continue;
                         }
-                        if (rms > 0.14f) {
-                            lastUserSpeechMs = System.currentTimeMillis();
-                            lastActivityMs = lastUserSpeechMs;
+                        mutedSilenceTick = 0;
+                        float speechThresh = isWatch ? 0.045f : 0.09f;
+                        if (rms > speechThresh) {
+                            lastUserSpeechMs = now;
+                            lastActivityMs = now;
                         } else if (!pttMode && currentState == State.LISTENING
                                 && lastUserSpeechMs > 0
-                                && System.currentTimeMillis() - lastUserSpeechMs > 650L
-                                && System.currentTimeMillis() - lastUserSpeechMs < 2200L) {
+                                && now - lastUserSpeechMs > 1000L
+                                && now - lastUserSpeechMs < 2400L) {
                             setState(State.THINKING, "생각하는 중...");
                         }
-                        if (currentState != State.SPEAKING) {
+                        if (!aiPlaybackActive) {
                             postLevels(rms, 0f);
                         }
                         if (ws != null && ws.isOpen() && setupDone) {
-                            sendAudioChunk(chunk, read);
+                            enqueueMicBytes(Arrays.copyOf(chunk, read));
                         }
                     }
                 }
@@ -887,12 +1098,12 @@ public final class GeminiLiveClient {
         }, "FlipCharm-Mic").start();
     }
 
-    private void sendAudioChunk(byte[] data, int len) {
+    private void sendAudioChunk(SimpleWebSocket targetWs, byte[] data, int len) {
         try {
             String b64 = Base64.encodeToString(data, 0, len, Base64.NO_WRAP);
             String json = "{\"realtimeInput\":{\"mediaChunks\":[{\"mimeType\":\"audio/pcm;rate=16000\",\"data\":\""
                     + b64 + "\"}]}}";
-            ws.sendText(json);
+            targetWs.sendText(json);
         } catch (Exception ignored) {}
     }
 
@@ -906,6 +1117,7 @@ public final class GeminiLiveClient {
             // Generous 500ms buffer (~24,000 bytes at 24kHz 16-bit mono) eliminates network jitter crackle
             int bufSize = Math.max(minBuf * 4, 24000);
             needJitterPrebuffer = true;
+            boolean isWatch = ctx.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH);
             try {
                 audioTrack = new AudioTrack.Builder()
                         .setAudioAttributes(new AudioAttributes.Builder()
@@ -920,22 +1132,73 @@ public final class GeminiLiveClient {
                         .setBufferSizeInBytes(bufSize)
                         .setTransferMode(AudioTrack.MODE_STREAM)
                         .build();
+                audioTrack.setVolume(AudioTrack.getMaxVolume());
+                try {
+                    loudnessEnhancer = new LoudnessEnhancer(audioTrack.getAudioSessionId());
+                    loudnessEnhancer.setTargetGain(isWatch ? 1200 : 600); // +12dB hardware DSP boost on Watch 4
+                    loudnessEnhancer.setEnabled(true);
+                } catch (Exception e) {
+                    Log.w(TAG, "LoudnessEnhancer unavailable", e);
+                }
 
                 while (active) {
-                    byte[] pcm = playQueue.take();
-                    if (!active || pcm.length == 0) break;
+                    PlayItem item = playQueue.take();
+                    if (!active || item.stop) break;
 
+                    if (item.endOfTurn) {
+                        if (aiPlaybackActive) {
+                            // Let AudioTrack hardware buffer finish outputting the tail of the turn
+                            try { Thread.sleep(160L); } catch (InterruptedException ignored) {}
+                            if (!active) break;
+                            if (playQueue.isEmpty()) {
+                                try {
+                                    audioTrack.pause();
+                                    audioTrack.flush();
+                                } catch (Exception ignored) {}
+                            }
+                            aiPlaybackActive = false;
+                            lastAiPlaybackEndMs = System.currentTimeMillis();
+                        }
+                        needJitterPrebuffer = true;
+                        if (pendingEndAfterTurn) {
+                            pendingEndAfterTurn = false;
+                            scheduleGracefulEndAfterPlayback();
+                        } else if (playQueue.isEmpty()) {
+                            if (pttMode && !micGateOpen) {
+                                // Keep WebSocket warm for 60s so next PTT press is instant (0ms)!
+                                setState(State.IDLE, "");
+                                postLevels(0f, 0f);
+                                mainHandler.removeCallbacks(idleCloseTask);
+                                mainHandler.postDelayed(idleCloseTask, 60000L);
+                            } else {
+                                lastActivityMs = System.currentTimeMillis();
+                                lastUserSpeechMs = 0L;
+                                setState(State.LISTENING, "듣고 있어요 ✦");
+                                postLevels(0f, 0f);
+                            }
+                        }
+                        continue;
+                    }
+
+                    byte[] pcm = item.pcm;
+                    if (pcm == null || pcm.length == 0) continue;
+
+                    aiPlaybackActive = true;
                     if (needJitterPrebuffer) {
-                        // Brief 150ms jitter cushion at start of each turn for smooth, crackle-free playback
-                        try { Thread.sleep(150L); } catch (InterruptedException ignored) {}
+                        // Smart start-of-turn cushion: wait up to 100ms for 2nd chunk or turnEnd
+                        long deadline = System.currentTimeMillis() + 100L;
+                        while (active && playQueue.size() < 2 && System.currentTimeMillis() < deadline) {
+                            try { Thread.sleep(15L); } catch (InterruptedException ignored) { break; }
+                        }
                         if (!active) break;
                         needJitterPrebuffer = false;
-                        if (audioTrack.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
-                            audioTrack.play();
-                        }
-                    } else if (audioTrack.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
+                    }
+                    if (audioTrack.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
                         audioTrack.play();
                     }
+
+                    // Clean software loudness boost + tanh soft-limiter (prevents harsh clipping on tiny watch speaker)
+                    boostPcmSoftLimit(pcm, isWatch ? 2.4f : 1.35f);
 
                     // 40ms sub-slices (1920 bytes at 24kHz 16-bit) written in blocking mode for silky audio + lip-sync
                     int step = 1920;
@@ -944,6 +1207,7 @@ public final class GeminiLiveClient {
                         float aiRms = computeRmsSlice(pcm, off, n);
                         postLevels(0f, aiRms);
                         audioTrack.write(pcm, off, n, AudioTrack.WRITE_BLOCKING);
+                        lastAiPlaybackEndMs = System.currentTimeMillis();
                     }
                     if (playQueue.isEmpty()) {
                         postLevels(0f, 0f);
@@ -953,6 +1217,7 @@ public final class GeminiLiveClient {
             } catch (Exception e) {
                 Log.e(TAG, "Playback error", e);
             } finally {
+                aiPlaybackActive = false;
                 releasePlayback();
             }
         }, "FlipCharm-Play").start();
@@ -1031,8 +1296,11 @@ public final class GeminiLiveClient {
         mainHandler.removeCallbacks(handsFreeTimeoutChecker);
         active = false;
         setupDone = false;
+        aiPlaybackActive = false;
         playQueue.clear();
-        playQueue.offer(new byte[0]);
+        playQueue.offer(PlayItem.stopSignal());
+        micSendQueue.clear();
+        micSendQueue.offer(MIC_STOP_MARKER);
         if (ws != null) {
             try { ws.close(); } catch (Exception ignored) {}
             ws = null;
@@ -1058,6 +1326,13 @@ public final class GeminiLiveClient {
 
     private void releasePlayback() {
         try {
+            if (loudnessEnhancer != null) {
+                loudnessEnhancer.setEnabled(false);
+                loudnessEnhancer.release();
+                loudnessEnhancer = null;
+            }
+        } catch (Exception ignored) {}
+        try {
             if (audioTrack != null) {
                 audioTrack.pause();
                 audioTrack.flush();
@@ -1065,6 +1340,21 @@ public final class GeminiLiveClient {
                 audioTrack = null;
             }
         } catch (Exception ignored) {}
+    }
+
+    private static void boostPcmSoftLimit(byte[] pcm, float gain) {
+        if (pcm == null || gain <= 1.01f) return;
+        for (int i = 0; i + 1 < pcm.length; i += 2) {
+            int s = (short) ((pcm[i] & 0xFF) | (pcm[i + 1] << 8));
+            double norm = (s / 32768.0) * gain;
+            // Smooth tanh soft-clipper keeps loud voice clear without digital crackle
+            double limited = Math.tanh(norm * 1.15) / Math.tanh(1.15);
+            int out = (int) Math.round(limited * 32000.0);
+            if (out > 32767) out = 32767;
+            else if (out < -32768) out = -32768;
+            pcm[i] = (byte) (out & 0xFF);
+            pcm[i + 1] = (byte) ((out >> 8) & 0xFF);
+        }
     }
 
     private static float computeRms(byte[] buf, int len) {

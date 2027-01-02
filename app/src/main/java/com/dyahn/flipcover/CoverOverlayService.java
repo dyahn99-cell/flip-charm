@@ -338,7 +338,26 @@ public class CoverOverlayService extends AccessibilityService {
     private CharmOverlayViews.CharmMicButton liveMicButton;
     private TextView deskMicPill;
     private TextView liveStatusView;
+    private TextView userBubbleView;
     private TextView robotBadgeView;
+    private TextView connBadgeView;
+    private TextView connBadgeChatView;
+    private TextView chatTimerChipView;
+    private TextView coverWeatherView;
+    private TextView idleAlertView;
+    private View idleDashboardBox;
+    private View activeChatBox;
+    private final Runnable returnToIdleTask = () -> {
+        if (!isVoiceCurrentlyBusy() && idleDashboardBox != null && activeChatBox != null) {
+            activeChatBox.setVisibility(View.GONE);
+            idleDashboardBox.setVisibility(View.VISIBLE);
+            if (userBubbleView != null) {
+                userBubbleView.setText("");
+                userBubbleView.setVisibility(View.GONE);
+            }
+            updateClockText();
+        }
+    };
 
     private final List<TextView> charmClockViews = new ArrayList<>();
     private final List<TextView> charmDateViews = new ArrayList<>();
@@ -364,6 +383,8 @@ public class CoverOverlayService extends AccessibilityService {
     private boolean volUpDown = false;
     private boolean volUpConsumed = false;
     private boolean volUpPttStarted = false;
+    private long lastVolUpShortTapMs = 0L;
+    private final Runnable volUpSingleTapTask = () -> adjustMediaVolume(AudioManager.ADJUST_RAISE);
 
     private boolean volDownDown = false;
     private boolean volDownConsumed = false;
@@ -800,6 +821,11 @@ public class CoverOverlayService extends AccessibilityService {
     private boolean isAnyVoiceActive() {
         return (liveClient != null && liveClient.isActive())
                 || (hybridClient != null && hybridClient.isActive());
+    }
+
+    private boolean isVoiceCurrentlyBusy() {
+        GeminiLiveClient.State st = getActiveVoiceState();
+        return st != GeminiLiveClient.State.IDLE && st != GeminiLiveClient.State.ERROR;
     }
 
     private GeminiLiveClient.State getActiveVoiceState() {
@@ -1243,10 +1269,37 @@ public class CoverOverlayService extends AccessibilityService {
         else if (st == GeminiLiveClient.State.ERROR) color = 0xFFFF7A8A;
 
         if (liveStatusView != null) {
-            if (text != null && !text.isEmpty()) {
+            boolean isListeningPlaceholder = (text == null || text.isEmpty()
+                    || text.startsWith("듣고 있어요")
+                    || text.startsWith("듣는 중")
+                    || text.startsWith("말씀해 주세요")
+                    || text.startsWith("누른 채")
+                    || text.startsWith("다시 말씀해"));
+            if (st == GeminiLiveClient.State.CONNECTING) {
+                if (userBubbleView != null) {
+                    userBubbleView.setText("");
+                    userBubbleView.setVisibility(View.GONE);
+                }
+                liveStatusView.setText(text != null && !text.isEmpty() ? text : "연결 중...");
+                liveStatusView.setTextColor(color);
+            } else if (st == GeminiLiveClient.State.LISTENING || st == GeminiLiveClient.State.DEMO_MIC) {
+                if (!isListeningPlaceholder && userBubbleView != null) {
+                    userBubbleView.setText(text);
+                    userBubbleView.setVisibility(View.VISIBLE);
+                    liveStatusView.setText("듣는 중... ✦");
+                    liveStatusView.setTextColor(0xFF8AA8D6);
+                } else {
+                    liveStatusView.setText(text != null && !text.isEmpty() ? text : "듣고 있어요 ✦");
+                    liveStatusView.setTextColor(color);
+                }
+            } else if (text != null && !text.isEmpty()) {
                 liveStatusView.setText(text);
                 liveStatusView.setTextColor(color);
-            } else {
+            } else if (activeChatBox == null || activeChatBox.getVisibility() != View.VISIBLE) {
+                if (userBubbleView != null) {
+                    userBubbleView.setText("");
+                    userBubbleView.setVisibility(View.GONE);
+                }
                 liveStatusView.setTextColor(0xFF8AB4FF);
                 updateClockText();
             }
@@ -1259,6 +1312,126 @@ public class CoverOverlayService extends AccessibilityService {
                 robotBadgeView.setText("");
             }
         }
+        boolean showChat = (st != GeminiLiveClient.State.IDLE)
+                || (text != null && !text.isEmpty());
+        if (idleDashboardBox != null && activeChatBox != null) {
+            handler.removeCallbacks(returnToIdleTask);
+            if (showChat) {
+                idleDashboardBox.setVisibility(View.GONE);
+                activeChatBox.setVisibility(View.VISIBLE);
+            } else if (activeChatBox.getVisibility() == View.VISIBLE) {
+                // Keep the finished Q&A bubbles visible for 2.8s so the user can read them before returning to idle
+                handler.postDelayed(returnToIdleTask, 2800L);
+            } else {
+                idleDashboardBox.setVisibility(View.VISIBLE);
+                activeChatBox.setVisibility(View.GONE);
+            }
+        }
+        updateConnBadgeUi(st, text);
+    }
+
+    private String getShortEngineTag() {
+        int m = WidgetStore.getVoiceMode(this);
+        if (m == WidgetStore.VOICE_MODE_GEMINI_LIVE) return "LIVE";
+        if (m == WidgetStore.VOICE_MODE_GROQ_HYBRID) return "GROQ";
+        return "FLASH";
+    }
+
+    private void updateConnBadgeUi(GeminiLiveClient.State st, String statusText) {
+        if (connBadgeView == null && connBadgeChatView == null) return;
+        String engine = getShortEngineTag();
+        String label;
+        int textColor;
+        int bgColor;
+        int strokeColor;
+
+        if (statusText != null && statusText.contains("MAC 에이전트")) {
+            label = "🖥 MAC 작업중";
+            textColor = 0xFF7CE8FF;
+            bgColor = 0xCC0D2338;
+            strokeColor = 0xFF38BDF8;
+        } else if (statusText != null && statusText.contains("GROQ 브레인")) {
+            label = "⚡ GROQ 추론중";
+            textColor = 0xFF6EF2D6;
+            bgColor = 0xCC0D2E2A;
+            strokeColor = 0xFF3CE8C0;
+        } else if (statusText != null && statusText.contains("FLASH 검색")) {
+            label = "⚡ FLASH 검색중";
+            textColor = 0xFFFFE07D;
+            bgColor = 0xCC30260C;
+            strokeColor = 0xFFFFD166;
+        } else if (st == GeminiLiveClient.State.CONNECTING) {
+            label = "● " + engine + " 연결중";
+            textColor = 0xFFFFD166;
+            bgColor = 0xCC2B220B;
+            strokeColor = 0xAAFFD166;
+        } else if (st == GeminiLiveClient.State.LISTENING || st == GeminiLiveClient.State.DEMO_MIC) {
+            label = "● " + engine + " 연결됨";
+            textColor = 0xFF56F5B0;
+            bgColor = 0xCC0D2E20;
+            strokeColor = 0xAA56F5B0;
+        } else if (st == GeminiLiveClient.State.THINKING) {
+            label = "● " + engine + " 생각중";
+            textColor = 0xFFFFD166;
+            bgColor = 0xCC2B220B;
+            strokeColor = 0xAAFFD166;
+        } else if (st == GeminiLiveClient.State.SPEAKING) {
+            label = "● " + engine + " 말하는중";
+            textColor = 0xFFD2A4FF;
+            bgColor = 0xCC231638;
+            strokeColor = 0xAAD2A4FF;
+        } else if (st == GeminiLiveClient.State.ERROR) {
+            label = "● " + engine + " 끊김";
+            textColor = 0xFFFF7A8A;
+            bgColor = 0xCC331118;
+            strokeColor = 0xAAFF7A8A;
+        } else {
+            label = "○ " + engine + " 대기";
+            textColor = 0xFFA5B8DC;
+            bgColor = 0xB3121724;
+            strokeColor = 0x665B739E;
+        }
+
+        TextView[] badges = new TextView[]{connBadgeView, connBadgeChatView};
+        for (TextView b : badges) {
+            if (b == null) continue;
+            b.setText(label);
+            b.setTextColor(textColor);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(14f);
+            bg.setColor(bgColor);
+            bg.setStroke(1, strokeColor);
+            b.setBackground(bg);
+        }
+    }
+
+    private void cycleVoiceEngineOnCover() {
+        if (liveClient != null) liveClient.stop();
+        if (hybridClient != null) hybridClient.stop();
+        int cur = WidgetStore.getVoiceMode(this);
+        int next;
+        String name;
+        if (cur == WidgetStore.VOICE_MODE_GEMINI_LIVE) {
+            next = WidgetStore.VOICE_MODE_GEMINI_HYBRID;
+            name = "Gemini Flash";
+        } else if (cur == WidgetStore.VOICE_MODE_GEMINI_HYBRID) {
+            next = WidgetStore.VOICE_MODE_GROQ_HYBRID;
+            name = "Groq 초고속";
+        } else {
+            next = WidgetStore.VOICE_MODE_GEMINI_LIVE;
+            name = "Gemini Live";
+        }
+        WidgetStore.setVoiceMode(this, next);
+        try {
+            Vibrator vib = getSystemService(Vibrator.class);
+            if (vib != null && vib.hasVibrator()) {
+                vib.vibrate(VibrationEffect.createOneShot(32L, VibrationEffect.DEFAULT_AMPLITUDE));
+            }
+        } catch (Exception ignored) {}
+        updateConnBadgeUi(GeminiLiveClient.State.IDLE, "");
+        updateDeskMicPillVisual(GeminiLiveClient.State.IDLE);
+        showTemporaryMood(liveStatusView != null ? liveStatusView : robotBadgeView,
+                "🧠 모델 전환: " + name, 0xFF7CE8FF, liveStatusView == null);
     }
 
     private void initCoverDisplay() {
@@ -1497,14 +1670,23 @@ public class CoverOverlayService extends AccessibilityService {
                 if (startedPtt) {
                     handler.post(this::endPushToTalk);
                 } else {
-                    handler.post(() -> adjustMediaVolume(AudioManager.ADJUST_RAISE));
+                    long now = System.currentTimeMillis();
+                    if (now - lastVolUpShortTapMs < 360L) {
+                        lastVolUpShortTapMs = 0L;
+                        handler.removeCallbacks(volUpSingleTapTask);
+                        handler.post(this::cycleVoiceEngineOnCover);
+                    } else {
+                        lastVolUpShortTapMs = now;
+                        handler.removeCallbacks(volUpSingleTapTask);
+                        handler.postDelayed(volUpSingleTapTask, 320L);
+                    }
                 }
                 return true;
             }
             return true;
         }
 
-        // Hands-free mode: Short tap = Volume Up +1; Long press (>= 420ms) = Toggle continuous voice
+        // Hands-free mode: Short tap = Volume Up +1; Double tap = Switch AI Engine; Long press (>= 420ms) = Toggle continuous voice
         if (action == KeyEvent.ACTION_DOWN) {
             if (!volUpDown) {
                 volUpDown = true;
@@ -1520,7 +1702,16 @@ public class CoverOverlayService extends AccessibilityService {
             volUpConsumed = false;
             volUpPttStarted = false;
             if (!wasLong) {
-                handler.post(() -> adjustMediaVolume(AudioManager.ADJUST_RAISE));
+                long now = System.currentTimeMillis();
+                if (now - lastVolUpShortTapMs < 360L) {
+                    lastVolUpShortTapMs = 0L;
+                    handler.removeCallbacks(volUpSingleTapTask);
+                    handler.post(this::cycleVoiceEngineOnCover);
+                } else {
+                    lastVolUpShortTapMs = now;
+                    handler.removeCallbacks(volUpSingleTapTask);
+                    handler.postDelayed(volUpSingleTapTask, 320L);
+                }
             }
             return true;
         }
@@ -1753,25 +1944,47 @@ public class CoverOverlayService extends AccessibilityService {
             pageRoot.addView(sparkles, new FrameLayout.LayoutParams(wPx, hPx));
 
             TextView smallClock = new TextView(coverWindowCtx);
-            smallClock.setTextColor(0xE6FFFFFF);
-            smallClock.setTextSize(TypedValue.COMPLEX_UNIT_PX, 22f);
+            smallClock.setTextColor(0xF2FFFFFF);
+            smallClock.setTextSize(TypedValue.COMPLEX_UNIT_PX, 28f);
             smallClock.setTypeface(Typeface.DEFAULT_BOLD);
-            smallClock.setPadding(14, 10, 10, 4);
+            smallClock.setPadding(14, 8, 10, 4);
+            smallClock.setShadowLayer(4f, 0f, 1f, Color.BLACK);
             pageRoot.addView(smallClock, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                     Gravity.TOP | Gravity.START));
             charmClockViews.add(smallClock);
 
+            // Top-right Live Connection & Active Engine Badge (tap to switch AI model!)
+            TextView cBadge = new TextView(coverWindowCtx);
+            cBadge.setTextSize(TypedValue.COMPLEX_UNIT_PX, 15f);
+            cBadge.setTypeface(Typeface.DEFAULT_BOLD);
+            cBadge.setPadding(11, 5, 11, 5);
+            cBadge.setOnClickListener(v -> cycleVoiceEngineOnCover());
+            FrameLayout.LayoutParams cblp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP | Gravity.END);
+            cblp.setMargins(0, 8, 10, 0);
+            pageRoot.addView(cBadge, cblp);
+            connBadgeView = cBadge;
+            connBadgeChatView = null;
+            chatTimerChipView = null;
+            userBubbleView = null;
+            coverWeatherView = null;
+            idleAlertView = null;
+            idleDashboardBox = null;
+            activeChatBox = null;
+            updateConnBadgeUi(getActiveVoiceState(), "");
+
             // Bottom live transcript caption pill (large, clean, auto-wraps up to 2 lines)
             TextView badge = new TextView(coverWindowCtx);
             badge.setText(isAnyVoiceActive() ? "듣고 있어요..." : "");
             badge.setTextColor(0xFF9AC0FF);
-            badge.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f);
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_PX, 20f);
             badge.setTypeface(Typeface.DEFAULT_BOLD);
             badge.setGravity(Gravity.START | Gravity.BOTTOM);
             badge.setMaxLines(2);
             badge.setEllipsize(TextUtils.TruncateAt.END);
-            badge.setPadding(14, 4, 90, 10);
+            badge.setPadding(14, 4, 14, 10);
             badge.setShadowLayer(4f, 0f, 1f, Color.BLACK);
             FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
                     wPx, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1779,84 +1992,211 @@ public class CoverOverlayService extends AccessibilityService {
             pageRoot.addView(badge, blp);
             robotBadgeView = badge;
             deskMicPill = null;
+            liveMicButton = null;
 
-            // Compact desk-friendly mic circle in bottom-right for full-screen skins
-            CharmOverlayViews.CharmMicButton micBtn = new CharmOverlayViews.CharmMicButton(coverWindowCtx);
-            bindMicButton(micBtn);
-            micBtn.start();
-            micButtons.add(micBtn);
-            liveMicButton = micBtn;
-            FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(74, 82, Gravity.BOTTOM | Gravity.END);
-            mlp.setMargins(0, 0, 10, 4);
-            pageRoot.addView(micBtn, mlp);
-
-            // Attach rich 6-gesture Tamagotchi touch handler
+            // Attach rich Tamagotchi gestures + Hold Character for Push-to-Talk!
             attachCharmGestures(avatar, avatar, sparkles, robotBadgeView, true);
             return pageRoot;
         }
 
-        // 2-COLUMN DESK-FRIENDLY CHARM LAYOUT:
-        // Left = Big Clock + Date/Battery + Large Live Transcript + Sleek Desk Mic Pill
-        // Right = Huge 248x248 3D Character
+        // 2-COLUMN DUAL-MODE Z FLIP COVER LAYOUT:
+        // Left (IDLE)  = HUGE Clock (64px) + Bold Date/Battery (20px) + Live Weather (19px) + Engine Pill (15px)
+        // Left (VOICE) = Full-height Live Chat Transcript Window (21px, up to 6 lines!) + Compact Header
+        // Right        = Big 232x232 3D Character (Press & Hold = Push-to-Talk!)
         LinearLayout row = new LinearLayout(coverWindowCtx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(14, 8, 6, 8);
+        row.setPadding(12, 0, 0, 0);
 
-        LinearLayout leftCol = new LinearLayout(coverWindowCtx);
-        leftCol.setOrientation(LinearLayout.VERTICAL);
-        leftCol.setGravity(Gravity.START);
-        leftCol.setPadding(4, 2, 8, 2);
+        FrameLayout leftContainer = new FrameLayout(coverWindowCtx);
+        leftContainer.setPadding(0, 8, 0, 8);
+
+        // --- STATE A: IDLE BIG DASHBOARD (Unified OLED Bubble Design System) ---
+        LinearLayout idleBox = new LinearLayout(coverWindowCtx);
+        idleBox.setOrientation(LinearLayout.VERTICAL);
+        idleBox.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        idleBox.setPadding(2, 0, 4, 0);
+
+        // Row 1: Big Clock (56px) + Compact Engine/Conn Pill
+        LinearLayout topClockRow = new LinearLayout(coverWindowCtx);
+        topClockRow.setOrientation(LinearLayout.HORIZONTAL);
+        topClockRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView bigTime = new TextView(coverWindowCtx);
         bigTime.setTextColor(Color.WHITE);
-        bigTime.setTextSize(TypedValue.COMPLEX_UNIT_PX, 44f);
+        bigTime.setTextSize(TypedValue.COMPLEX_UNIT_PX, 56f);
         bigTime.setTypeface(Typeface.DEFAULT_BOLD);
         bigTime.setIncludeFontPadding(false);
-        leftCol.addView(bigTime);
+        topClockRow.addView(bigTime);
         charmClockViews.add(bigTime);
 
+        TextView cBadge = new TextView(coverWindowCtx);
+        cBadge.setTextSize(TypedValue.COMPLEX_UNIT_PX, 12.5f);
+        cBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        cBadge.setPadding(9, 4, 9, 4);
+        cBadge.setSingleLine(true);
+        cBadge.setOnClickListener(v -> cycleVoiceEngineOnCover());
+        connBadgeView = cBadge;
+        LinearLayout.LayoutParams cBadgeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cBadgeLp.setMargins(8, 0, 0, 0);
+        topClockRow.addView(cBadge, cBadgeLp);
+        idleBox.addView(topClockRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Row 2: Bold Date + Battery (18.5px)
         TextView dateTv = new TextView(coverWindowCtx);
-        dateTv.setTextColor(0xFFA8B8DC);
-        dateTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f);
+        dateTv.setTextColor(0xFFD6E4FF);
+        dateTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, 18.5f);
         dateTv.setTypeface(Typeface.DEFAULT_BOLD);
-        dateTv.setPadding(2, 2, 0, 8);
-        leftCol.addView(dateTv);
+        dateTv.setSingleLine(true);
+        dateTv.setEllipsize(TextUtils.TruncateAt.END);
+        dateTv.setPadding(2, 4, 0, 2);
+        idleBox.addView(dateTv);
         charmDateViews.add(dateTv);
 
+        // Row 3: Live Weather (17.5px)
+        TextView weatherTv = new TextView(coverWindowCtx);
+        weatherTv.setTextColor(0xFFA8E6FF);
+        weatherTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, 17.5f);
+        weatherTv.setTypeface(Typeface.DEFAULT_BOLD);
+        weatherTv.setSingleLine(true);
+        weatherTv.setEllipsize(TextUtils.TruncateAt.END);
+        weatherTv.setPadding(2, 1, 0, 8);
+        String cachedW = CharmWeatherTools.getCachedCoverWeather();
+        weatherTv.setText(cachedW.isEmpty() ? "🌤 날씨 불러오는 중" : cachedW);
+        coverWeatherView = weatherTv;
+        idleBox.addView(weatherTv);
+
+        // Row 4: Unified Chat-Bubble Style Alert Slot (Timer / Morning Call / KakaoTalk / Music / Mood)
+        TextView alertTv = new TextView(coverWindowCtx);
+        alertTv.setTextColor(0xFFEAF6FF);
+        alertTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16.5f);
+        alertTv.setTypeface(Typeface.DEFAULT_BOLD);
+        alertTv.setMaxLines(2);
+        alertTv.setLineSpacing(2f, 1f);
+        alertTv.setEllipsize(TextUtils.TruncateAt.END);
+        alertTv.setPadding(12, 7, 12, 7);
+        alertTv.setVisibility(View.GONE);
+        idleAlertView = alertTv;
+        LinearLayout.LayoutParams alertLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alertLp.setMargins(0, 2, 6, 0);
+        idleBox.addView(alertTv, alertLp);
+
+        leftContainer.addView(idleBox, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        idleDashboardBox = idleBox;
+
+        // --- STATE B: ACTIVE LIVE CHAT WINDOW ---
+        LinearLayout chatBox = new LinearLayout(coverWindowCtx);
+        chatBox.setOrientation(LinearLayout.VERTICAL);
+        chatBox.setGravity(Gravity.TOP | Gravity.START);
+        chatBox.setPadding(2, 2, 6, 2);
+
+        LinearLayout chatHeader = new LinearLayout(coverWindowCtx);
+        chatHeader.setOrientation(LinearLayout.HORIZONTAL);
+        chatHeader.setGravity(Gravity.CENTER_VERTICAL);
+        chatHeader.setPadding(0, 0, 0, 8);
+
+        TextView miniClock = new TextView(coverWindowCtx);
+        miniClock.setTextColor(0xFFB8C8E8);
+        miniClock.setTextSize(TypedValue.COMPLEX_UNIT_PX, 15.5f);
+        miniClock.setTypeface(Typeface.DEFAULT_BOLD);
+        miniClock.setPadding(0, 0, 6, 0);
+        chatHeader.addView(miniClock);
+        charmClockViews.add(miniClock);
+
+        TextView chatBadge = new TextView(coverWindowCtx);
+        chatBadge.setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f);
+        chatBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        chatBadge.setPadding(9, 4, 9, 4);
+        chatBadge.setSingleLine(true);
+        chatBadge.setOnClickListener(v -> cycleVoiceEngineOnCover());
+        connBadgeChatView = chatBadge;
+        chatHeader.addView(chatBadge);
+
+        TextView cTimer = new TextView(coverWindowCtx);
+        cTimer.setTextColor(0xFF56E8FF);
+        cTimer.setTextSize(TypedValue.COMPLEX_UNIT_PX, 12.5f);
+        cTimer.setTypeface(Typeface.DEFAULT_BOLD);
+        cTimer.setSingleLine(true);
+        cTimer.setPadding(6, 0, 0, 0);
+        cTimer.setVisibility(View.GONE);
+        chatTimerChipView = cTimer;
+        chatHeader.addView(cTimer);
+
+        chatBox.addView(chatHeader, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // User Question Bubble (right-aligned, sleek blue OLED pill — stays visible while AI replies!)
+        TextView uBubble = new TextView(coverWindowCtx);
+        uBubble.setTextColor(0xFFEAF4FF);
+        uBubble.setTextSize(TypedValue.COMPLEX_UNIT_PX, 15.5f);
+        uBubble.setTypeface(Typeface.DEFAULT_BOLD);
+        uBubble.setGravity(Gravity.START);
+        uBubble.setMaxLines(2);
+        uBubble.setLineSpacing(2f, 1f);
+        uBubble.setEllipsize(TextUtils.TruncateAt.START);
+        GradientDrawable userBubbleBg = new GradientDrawable();
+        userBubbleBg.setCornerRadii(new float[]{16f, 16f, 4f, 4f, 16f, 16f, 16f, 16f});
+        userBubbleBg.setColor(0xFF17365E);
+        userBubbleBg.setStroke(1, 0xFF3E78C9);
+        uBubble.setBackground(userBubbleBg);
+        uBubble.setPadding(11, 6, 11, 6);
+        uBubble.setVisibility(View.GONE);
+        LinearLayout.LayoutParams ublp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ublp.gravity = Gravity.END;
+        ublp.setMargins(18, 0, 0, 6);
+        chatBox.addView(uBubble, ublp);
+        userBubbleView = uBubble;
+
+        // AI Reply Bubble (left-aligned, dark lavender OLED bubble with tail-style top-left corner!)
         TextView statusTv = new TextView(coverWindowCtx);
-        statusTv.setTextColor(0xFF9AC0FF);
-        statusTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16.5f);
+        statusTv.setTextColor(0xFFEAF2FF);
+        statusTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, 18.5f);
         statusTv.setTypeface(Typeface.DEFAULT_BOLD);
         statusTv.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        statusTv.setMaxLines(3);
-        statusTv.setLineSpacing(2.5f, 1f);
+        statusTv.setMaxLines(5);
+        statusTv.setLineSpacing(3f, 1f);
         statusTv.setEllipsize(TextUtils.TruncateAt.END);
-        leftCol.addView(statusTv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        GradientDrawable chatBubbleBg = new GradientDrawable();
+        chatBubbleBg.setCornerRadii(new float[]{4f, 4f, 16f, 16f, 16f, 16f, 16f, 16f});
+        chatBubbleBg.setColor(0xFF1A152C);
+        chatBubbleBg.setStroke(1, 0xFF54428A);
+        statusTv.setBackground(chatBubbleBg);
+        statusTv.setPadding(11, 8, 11, 8);
+        LinearLayout.LayoutParams ablp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        ablp.setMargins(0, 0, 8, 0);
+        chatBox.addView(statusTv, ablp);
         charmStatusViews.add(statusTv);
         liveStatusView = statusTv;
+        deskMicPill = null;
         liveMicButton = null;
 
-        // Sleek bottom-left Desk Push-to-Talk Mic Pill (easy 1-finger press when sitting flat on desk!)
-        TextView micPill = new TextView(coverWindowCtx);
-        micPill.setTextColor(Color.WHITE);
-        micPill.setTextSize(TypedValue.COMPLEX_UNIT_PX, 13.5f);
-        micPill.setTypeface(Typeface.DEFAULT_BOLD);
-        micPill.setGravity(Gravity.CENTER);
-        micPill.setPadding(14, 8, 14, 8);
-        deskMicPill = micPill;
-        bindDeskMicPill(micPill);
-        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 38);
-        pillLp.setMargins(0, 6, 4, 2);
-        leftCol.addView(micPill, pillLp);
+        leftContainer.addView(chatBox, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        activeChatBox = chatBox;
 
-        row.addView(leftCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        boolean initiallyActive = isAnyVoiceActive();
+        idleBox.setVisibility(initiallyActive ? View.GONE : View.VISIBLE);
+        chatBox.setVisibility(initiallyActive ? View.VISIBLE : View.GONE);
 
-        // Right: Huge 60fps Blinking & Lip-Syncing Borderless 3D Charm Avatar!
-        int boxSz = Math.min(hPx - 2, 248);
+        updateConnBadgeUi(getActiveVoiceState(), "");
+        CharmWeatherTools.refreshCoverWeatherAsync("서울", brief -> handler.post(() -> {
+            if (coverWeatherView != null && brief != null && !brief.isEmpty()) {
+                coverWeatherView.setText(brief);
+            }
+        }));
+
+        row.addView(leftContainer, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        // Right: Full-height 60fps Blinking & Lip-Syncing Borderless 3D Charm Avatar (Hold = Push-to-Talk!)
+        int boxSz = hPx;
         FrameLayout rightWrap = new FrameLayout(coverWindowCtx);
+        rightWrap.setClipChildren(false);
         rightWrap.addView(avatar, new FrameLayout.LayoutParams(boxSz, boxSz, Gravity.CENTER));
         rightWrap.addView(sparkles, new FrameLayout.LayoutParams(boxSz, boxSz, Gravity.CENTER));
         attachCharmGestures(sparkles, avatar, sparkles, statusTv, false);
@@ -1868,12 +2208,40 @@ public class CoverOverlayService extends AccessibilityService {
         return pageRoot;
     }
 
+    private void styleIdleAlertBubble(String text, int textColor, int bgColor, int strokeColor) {
+        if (idleAlertView == null) return;
+        if (text == null || text.isEmpty()) {
+            idleAlertView.setText("");
+            idleAlertView.setVisibility(View.GONE);
+            return;
+        }
+        idleAlertView.setText(text);
+        idleAlertView.setTextColor(textColor);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadii(new float[]{4f, 4f, 16f, 16f, 16f, 16f, 16f, 16f});
+        bg.setColor(bgColor);
+        bg.setStroke(1, strokeColor);
+        idleAlertView.setBackground(bg);
+        idleAlertView.setVisibility(View.VISIBLE);
+    }
+
     private void showTemporaryMood(TextView statusTv, String msg, int color, boolean isRobotBadge) {
-        if (statusTv == null || isAnyVoiceActive()) return;
+        if (isVoiceCurrentlyBusy()) return;
+        if (!isRobotBadge && idleAlertView != null) {
+            // Keep the big idle clock/weather dashboard 100% steady — show unified lavender bubble!
+            styleIdleAlertBubble(msg, color, 0xFF1F1630, 0xFF6B4FA8);
+            handler.postDelayed(() -> {
+                if (!isVoiceCurrentlyBusy()) {
+                    updateClockText();
+                }
+            }, 2000L);
+            return;
+        }
+        if (statusTv == null) return;
         statusTv.setText(msg);
         statusTv.setTextColor(color);
         handler.postDelayed(() -> {
-            if (!isAnyVoiceActive()) {
+            if (!isVoiceCurrentlyBusy()) {
                 if (isRobotBadge) {
                     statusTv.setText("");
                 } else {
@@ -1881,7 +2249,7 @@ public class CoverOverlayService extends AccessibilityService {
                     updateClockText();
                 }
             }
-        }, 2300L);
+        }, 2000L);
     }
 
     /**
@@ -1898,9 +2266,37 @@ public class CoverOverlayService extends AccessibilityService {
                                      CharmOverlayViews.CharmSparkleOverlay sparkles,
                                      TextView statusTv,
                                      boolean isRobotBadge) {
+        final float[] downPos = {0f, 0f};
         final float[] lastRubX = {0f};
         final float[] rubAccum = {0f};
         final long[] lastRubBurst = {0L};
+        final boolean[] charHoldPttActive = {false};
+        final boolean[] twoFingerTriggered = {false};
+
+        final Runnable fastHoldPttTask = () -> {
+            if (twoFingerTriggered[0]) return;
+            charHoldPttActive[0] = true;
+            touchTarget.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            avatar.triggerSquishTickle();
+            sparkles.burst(downPos[0], downPos[1]);
+            beginPushToTalk();
+        };
+
+        final Runnable twoFingerHandsFreeTask = () -> {
+            twoFingerTriggered[0] = true;
+            if (charHoldPttActive[0]) {
+                charHoldPttActive[0] = false;
+            }
+            try {
+                Vibrator vib = getSystemService(Vibrator.class);
+                if (vib != null && vib.hasVibrator()) {
+                    vib.vibrate(VibrationEffect.createWaveform(new long[]{0, 35, 55, 45}, -1));
+                }
+            } catch (Exception ignored) {}
+            avatar.triggerDoubleTapSpin();
+            sparkles.burst(downPos[0], downPos[1]);
+            toggleHandsFreeGeminiLive();
+        };
 
         GestureDetector gd = new GestureDetector(coverWindowCtx, new GestureDetector.SimpleOnGestureListener() {
             @Override
@@ -1910,6 +2306,7 @@ public class CoverOverlayService extends AccessibilityService {
 
             @Override
             public boolean onSingleTapConfirmed(MotionEvent e) {
+                if (charHoldPttActive[0] || twoFingerTriggered[0]) return true;
                 touchTarget.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 boolean wasSleeping = avatar.isSleeping();
                 avatar.triggerPetHappiness();
@@ -1922,6 +2319,8 @@ public class CoverOverlayService extends AccessibilityService {
 
             @Override
             public boolean onDoubleTap(MotionEvent e) {
+                if (charHoldPttActive[0] || twoFingerTriggered[0]) return true;
+                handler.removeCallbacks(fastHoldPttTask);
                 touchTarget.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                 avatar.triggerDoubleTapSpin();
                 sparkles.burst(e.getX(), e.getY());
@@ -1932,19 +2331,12 @@ public class CoverOverlayService extends AccessibilityService {
             }
 
             @Override
-            public void onLongPress(MotionEvent e) {
-                touchTarget.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                avatar.triggerSquishTickle();
-                sparkles.burst(e.getX(), e.getY());
-                showTemporaryMood(statusTv, "간지러워요! 히히", 0xFFFFE07D, isRobotBadge);
-            }
-
-            @Override
             public boolean onFling(MotionEvent e1, MotionEvent e2, float velocityX, float velocityY) {
-                if (e1 == null || e2 == null) return false;
+                if (charHoldPttActive[0] || twoFingerTriggered[0] || e1 == null || e2 == null) return false;
                 float dy = e2.getY() - e1.getY();
                 float dx = e2.getX() - e1.getX();
                 if (Math.abs(dy) > Math.abs(dx) * 1.15f && Math.abs(dy) > 36f) {
+                    handler.removeCallbacks(fastHoldPttTask);
                     touchTarget.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                     if (dy < 0) {
                         // Swipe UP -> Super Jump!
@@ -1963,19 +2355,44 @@ public class CoverOverlayService extends AccessibilityService {
                 return false;
             }
         });
+        gd.setIsLongpressEnabled(false);
 
         touchTarget.setOnTouchListener((v, ev) -> {
             wakeFloatingControls();
             if (v.getParent() != null) {
                 v.getParent().requestDisallowInterceptTouchEvent(true);
             }
-            gd.onTouchEvent(ev);
 
-            int act = ev.getAction();
+            int act = ev.getActionMasked();
             if (act == MotionEvent.ACTION_DOWN) {
+                downPos[0] = ev.getX();
+                downPos[1] = ev.getY();
                 lastRubX[0] = ev.getX();
                 rubAccum[0] = 0f;
+                charHoldPttActive[0] = false;
+                twoFingerTriggered[0] = false;
+                handler.removeCallbacks(fastHoldPttTask);
+                handler.removeCallbacks(twoFingerHandsFreeTask);
+                handler.postDelayed(fastHoldPttTask, 220L);
+                gd.onTouchEvent(ev);
+            } else if (act == MotionEvent.ACTION_POINTER_DOWN) {
+                if (ev.getPointerCount() >= 2 && !twoFingerTriggered[0]) {
+                    // 2 fingers placed on character -> cancel 1-finger PTT & arm 0.32s Hands-Free toggle!
+                    handler.removeCallbacks(fastHoldPttTask);
+                    handler.removeCallbacks(twoFingerHandsFreeTask);
+                    handler.postDelayed(twoFingerHandsFreeTask, 320L);
+                }
+            } else if (act == MotionEvent.ACTION_POINTER_UP) {
+                if (ev.getPointerCount() <= 2) {
+                    handler.removeCallbacks(twoFingerHandsFreeTask);
+                }
             } else if (act == MotionEvent.ACTION_MOVE) {
+                if (charHoldPttActive[0] || twoFingerTriggered[0] || ev.getPointerCount() >= 2) return true;
+                float dist = (float) Math.hypot(ev.getX() - downPos[0], ev.getY() - downPos[1]);
+                if (dist > 26f) {
+                    handler.removeCallbacks(fastHoldPttTask);
+                }
+                gd.onTouchEvent(ev);
                 float dx = ev.getX() - lastRubX[0];
                 lastRubX[0] = ev.getX();
                 rubAccum[0] += Math.abs(dx);
@@ -1989,6 +2406,19 @@ public class CoverOverlayService extends AccessibilityService {
                         showTemporaryMood(statusTv, "쓰담쓰담 좋아요 ♥", 0xFFFF9AD2, isRobotBadge);
                     }
                 }
+            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                handler.removeCallbacks(fastHoldPttTask);
+                handler.removeCallbacks(twoFingerHandsFreeTask);
+                if (twoFingerTriggered[0]) {
+                    twoFingerTriggered[0] = false;
+                    return true;
+                }
+                if (charHoldPttActive[0]) {
+                    charHoldPttActive[0] = false;
+                    endPushToTalk();
+                    return true;
+                }
+                gd.onTouchEvent(ev);
             }
             return true;
         });
@@ -2237,28 +2667,56 @@ public class CoverOverlayService extends AccessibilityService {
         }
         for (TextView tv : charmClockViews) tv.setText(time);
         for (TextView tv : charmDateViews) tv.setText(dateWithBatt);
-        if (!isAnyVoiceActive()) {
-            String timerTxt = CharmAlarmTools.getActiveTimerSummary(this);
-            String mc = CharmAlarmTools.getScheduledMorningCallSummary(this);
-            boolean hasBanner = incomingMsgBannerUntilMs > System.currentTimeMillis() && !incomingMsgBannerText.isEmpty();
-            boolean playingMusic = CharmNotificationService.isMusicPlaying();
-            String track = CharmNotificationService.getCurrentTrackLabel();
+        String activeTimerNow = CharmAlarmTools.getActiveTimerSummary(this);
+        String mcNow = CharmAlarmTools.getScheduledMorningCallSummary(this);
+        boolean hasBannerNow = incomingMsgBannerUntilMs > System.currentTimeMillis() && !incomingMsgBannerText.isEmpty();
+        boolean playingMusicNow = CharmNotificationService.isMusicPlaying();
+        String trackNow = CharmNotificationService.getCurrentTrackLabel();
+
+        if (chatTimerChipView != null) {
+            if (!activeTimerNow.isEmpty()) {
+                chatTimerChipView.setText(activeTimerNow);
+                chatTimerChipView.setVisibility(View.VISIBLE);
+            } else {
+                chatTimerChipView.setText("");
+                chatTimerChipView.setVisibility(View.GONE);
+            }
+        }
+        // Always keep idle alert bubble (especially 1-second live timer countdown!) updated even during 60s warm PTT!
+        if (idleAlertView != null) {
+            if (hasBannerNow) {
+                idleAlertView.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f);
+                styleIdleAlertBubble(incomingMsgBannerText, 0xFFFFEB99, 0xFF2B2410, 0xFFC7A83B);
+            } else if (!activeTimerNow.isEmpty()) {
+                idleAlertView.setTextSize(TypedValue.COMPLEX_UNIT_PX, 18.5f);
+                styleIdleAlertBubble(activeTimerNow, 0xFF6CEEFF, 0xFF0E2533, 0xFF2FA4D6);
+            } else if (!mcNow.isEmpty()) {
+                idleAlertView.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16.5f);
+                styleIdleAlertBubble(mcNow, 0xFFFFDA75, 0xFF2B200E, 0xFFC99432);
+            } else if (playingMusicNow && !trackNow.isEmpty()) {
+                idleAlertView.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f);
+                styleIdleAlertBubble("♪ " + trackNow, 0xFF9AD4FF, 0xFF141E36, 0xFF4772B8);
+            } else {
+                styleIdleAlertBubble("", 0, 0, 0);
+            }
+        }
+        if (!isVoiceCurrentlyBusy() && (activeChatBox == null || activeChatBox.getVisibility() != View.VISIBLE)) {
             for (TextView tv : charmStatusViews) {
-                if (hasBanner) {
+                if (hasBannerNow) {
                     tv.setTextColor(0xFFFFE57F);
                     tv.setText(incomingMsgBannerText);
-                } else if (!timerTxt.isEmpty()) {
+                } else if (!activeTimerNow.isEmpty()) {
                     tv.setTextColor(0xFF56E8FF);
-                    tv.setText(timerTxt);
-                } else if (!mc.isEmpty()) {
+                    tv.setText(activeTimerNow);
+                } else if (!mcNow.isEmpty()) {
                     tv.setTextColor(0xFFFFD166);
-                    tv.setText(mc);
-                } else if (playingMusic && !track.isEmpty()) {
+                    tv.setText(mcNow);
+                } else if (playingMusicNow && !trackNow.isEmpty()) {
                     tv.setTextColor(0xFF7CE8FF);
-                    tv.setText("♪ " + track);
+                    tv.setText("♪ " + trackNow);
                 } else {
-                    tv.setTextColor(0xFF7E96C4);
-                    tv.setText("무슨 얘기 할까요? ✦");
+                    tv.setTextColor(0xFF8AA4D6);
+                    tv.setText("캐릭 꾹 눌러 말하기 ✦");
                 }
             }
         }

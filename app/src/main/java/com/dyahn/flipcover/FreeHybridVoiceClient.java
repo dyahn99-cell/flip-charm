@@ -288,6 +288,7 @@ public final class FreeHybridVoiceClient {
                 }
                 Log.i(TAG, "STT heard: " + heard);
                 postLevels(0f, 0f);
+                setState(GeminiLiveClient.State.LISTENING, heard);
                 setState(GeminiLiveClient.State.THINKING, "생각하는 중...");
                 fetchReplyAsync(heard);
             }
@@ -425,6 +426,37 @@ public final class FreeHybridVoiceClient {
         }
         if ((t.contains("노래") || t.contains("음악")) && (t.contains("틀어") || t.contains("재생"))) {
             return CharmNotificationService.controlMedia("play");
+        }
+        // MacBook Antigravity Agent Bridge
+        if (t.contains("맥북") && (t.contains("끝났") || t.contains("상태") || t.contains("결과"))) {
+            return CharmMacBridge.checkStatus(ctx);
+        }
+        if ((t.contains("맥북") || t.contains("안티그래비티")) && t.contains("메모")) {
+            String note = t.replaceAll("(맥북에|맥북|안티그래비티|메모해\\s*줘|메모해|저장해\\s*줘|저장해|남겨\\s*줘)", "").trim();
+            if (!note.isEmpty()) {
+                CharmMemoryStore.addNote(ctx, note);
+                return CharmMacBridge.syncMemo(ctx, note);
+            }
+        }
+        if (t.contains("맥북한테") || t.contains("안티그래비티한테") || t.contains("맥북에서")) {
+            setState(GeminiLiveClient.State.THINKING, "🖥 MAC 에이전트 작업 중...");
+            return CharmMacBridge.askAntigravity(ctx, t);
+        }
+        // Exact live time/date
+        if (t.contains("몇 시") || t.contains("몇시") || t.contains("지금 시간") || t.contains("현재 시간")
+                || t.contains("오늘 며칠") || t.contains("무슨 요일")) {
+            return "지금은 "
+                    + new SimpleDateFormat("M월 d일 EEEE a h시 m분", Locale.KOREAN).format(new Date())
+                    + "이에요.";
+        }
+        // Real-time weather for any Korean/global region
+        if (t.contains("날씨")) {
+            int offset = t.contains("모레") ? 2 : (t.contains("내일") ? 1 : 0);
+            String loc = t.replaceAll("(오늘|내일|모레|지금|현재|날씨|어때|어때요|어떻|알려줘|알려\\s*줘|좀|궁금해|어디|의|은|는|이|가|\\?|\\.|!)", " ")
+                    .replaceAll("\\s+", " ")
+                    .trim();
+            if (loc.isEmpty()) loc = "서울";
+            return CharmWeatherTools.getWeather(loc, offset);
         }
         // Calendar briefing
         if (t.contains("일정") || t.contains("스케줄")) {

@@ -11,6 +11,7 @@ import java.io.OutputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.util.concurrent.ThreadLocalRandom;
 
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
@@ -219,33 +220,47 @@ public final class SimpleWebSocket {
     private void sendFrame(int opcode, byte[] payload) {
         if (closed || out == null) return;
         try {
-            byte[] mask = new byte[4];
-            rng.nextBytes(mask);
-            ByteArrayOutputStream frame = new ByteArrayOutputStream(payload.length + 14);
-            frame.write(0x80 | (opcode & 0x0F));
             int len = payload.length;
+            int headerLen = 2 + (len < 126 ? 0 : (len < 65536 ? 2 : 8)) + 4;
+            byte[] frame = new byte[headerLen + len];
+            int pos = 0;
+            frame[pos++] = (byte) (0x80 | (opcode & 0x0F));
             if (len < 126) {
-                frame.write(0x80 | len);
+                frame[pos++] = (byte) (0x80 | len);
             } else if (len < 65536) {
-                frame.write(0x80 | 126);
-                frame.write((len >> 8) & 0xFF);
-                frame.write(len & 0xFF);
+                frame[pos++] = (byte) (0x80 | 126);
+                frame[pos++] = (byte) ((len >> 8) & 0xFF);
+                frame[pos++] = (byte) (len & 0xFF);
             } else {
-                frame.write(0x80 | 127);
+                frame[pos++] = (byte) (0x80 | 127);
                 for (int i = 7; i >= 0; i--) {
-                    frame.write((int) (((long) len >> (8 * i)) & 0xFF));
+                    frame[pos++] = (byte) (((long) len >> (8 * i)) & 0xFF);
                 }
             }
-            frame.write(mask);
-            byte[] masked = new byte[len];
-            for (int i = 0; i < len; i++) {
-                masked[i] = (byte) (payload[i] ^ mask[i & 3]);
+            int maskInt = ThreadLocalRandom.current().nextInt();
+            byte m0 = (byte) (maskInt >>> 24);
+            byte m1 = (byte) (maskInt >>> 16);
+            byte m2 = (byte) (maskInt >>> 8);
+            byte m3 = (byte) maskInt;
+            frame[pos++] = m0;
+            frame[pos++] = m1;
+            frame[pos++] = m2;
+            frame[pos++] = m3;
+
+            int i = 0;
+            for (; i + 3 < len; i += 4) {
+                frame[pos++] = (byte) (payload[i] ^ m0);
+                frame[pos++] = (byte) (payload[i + 1] ^ m1);
+                frame[pos++] = (byte) (payload[i + 2] ^ m2);
+                frame[pos++] = (byte) (payload[i + 3] ^ m3);
             }
-            frame.write(masked);
+            if (i < len) frame[pos++] = (byte) (payload[i++] ^ m0);
+            if (i < len) frame[pos++] = (byte) (payload[i++] ^ m1);
+            if (i < len) frame[pos++] = (byte) (payload[i++] ^ m2);
 
             synchronized (writeLock) {
                 if (!closed && out != null) {
-                    out.write(frame.toByteArray());
+                    out.write(frame);
                     out.flush();
                 }
             }

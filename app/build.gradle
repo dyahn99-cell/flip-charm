@@ -8,7 +8,7 @@ android {
 
     defaultConfig {
         applicationId "com.dyahn.flipcover"
-        minSdk 31
+        minSdk 30
         targetSdk 35
         versionCode 1
         versionName "1.0.0"
@@ -27,5 +27,8 @@ android {
 }
 
 dependencies {
-    // Pure Android framework — zero bloat, ultra-fast build, minimal RAM/battery footprint
+    implementation 'androidx.wear.tiles:tiles:1.4.0'
+    implementation 'androidx.wear.protolayout:protolayout:1.2.0'
+    implementation 'androidx.wear.protolayout:protolayout-material:1.2.0'
+    implementation 'com.google.guava:guava:33.2.1-android'
 }

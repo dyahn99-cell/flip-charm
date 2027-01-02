@@ -127,6 +127,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // On Wear OS smartwatches (Galaxy Watch 4+), open the circular WatchCharm face directly!
+        if (getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH)) {
+            startActivity(new Intent(this, WatchCharmActivity.class));
+            finish();
+            return;
+        }
         appWidgetManager = AppWidgetManager.getInstance(this);
         appWidgetHost = new AppWidgetHost(this, WidgetStore.HOST_ID);
         appWidgetHost.startListening();

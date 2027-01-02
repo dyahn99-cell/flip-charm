@@ -12,42 +12,42 @@
 
     <Scene backgroundColor="#ff000000">
 
-        <!-- Hero Knitted Bear with Native WFF Gyroscope 3D Parallax (zero CPU wake-lock!) -->
-        <Group name="hero_character" x="28" y="54" width="394" height="394" pivotX="0.5" pivotY="0.5">
+        <!-- Hero Knitted Bear Dead-Center Full-Stage with Native WFF Gyroscope 3D Parallax -->
+        <Group name="hero_character" x="30" y="34" width="390" height="390" pivotX="0.5" pivotY="0.5">
             <Gyro x="12" y="8" angle="4" />
             <ListConfiguration id="avatar_skin">
                 <ListOption id="knit_bear">
                     <!-- Interactive: Full cozy knitted bear (hidden in AOD -> 0 OLED power) -->
-                    <PartImage x="0" y="0" width="394" height="394">
+                    <PartImage x="0" y="0" width="390" height="390">
                         <Variant mode="AMBIENT" target="alpha" value="0" />
                         <Image resource="knit_bear_face" />
                     </PartImage>
                     <!-- AOD: Ultra-low-power crisp warm-ivory line-art (~5.5% OLED OPR!) -->
-                    <PartImage x="0" y="0" width="394" height="394" alpha="0">
+                    <PartImage x="0" y="0" width="390" height="390" alpha="0">
                         <Variant mode="AMBIENT" target="alpha" value="195" />
                         <Image resource="knit_bear_face_aod" />
                     </PartImage>
                 </ListOption>
                 <ListOption id="cyan">
-                    <PartImage x="0" y="0" width="394" height="394">
+                    <PartImage x="0" y="0" width="390" height="390">
                         <Variant mode="AMBIENT" target="alpha" value="55" />
                         <Image resource="cyan_face" />
                     </PartImage>
                 </ListOption>
                 <ListOption id="pixel">
-                    <PartImage x="0" y="0" width="394" height="394">
+                    <PartImage x="0" y="0" width="390" height="390">
                         <Variant mode="AMBIENT" target="alpha" value="55" />
                         <Image resource="pixel_face" />
                     </PartImage>
                 </ListOption>
                 <ListOption id="amber">
-                    <PartImage x="0" y="0" width="394" height="394">
+                    <PartImage x="0" y="0" width="390" height="390">
                         <Variant mode="AMBIENT" target="alpha" value="55" />
                         <Image resource="amber_face" />
                     </PartImage>
                 </ListOption>
                 <ListOption id="orb">
-                    <PartImage x="0" y="0" width="394" height="394">
+                    <PartImage x="0" y="0" width="390" height="390">
                         <Variant mode="AMBIENT" target="alpha" value="55" />
                         <Image resource="orb_face" />
                     </PartImage>
@@ -55,50 +55,81 @@
             </ListConfiguration>
         </Group>
 
-        <!-- Curved Bezel Arc: Date + Battery hugging Watch 4 circular rim -->
+        <!-- Minimal Dual Perimeter Micro-Arcs (Hidden in AOD -> 0 OLED power!) -->
+        <!-- Left Edge (8 -> 10 o'clock): Steps Progress in Sage-Mint -->
+        <PartDraw x="0" y="0" width="450" height="450">
+            <Variant mode="AMBIENT" target="alpha" value="0" />
+            <Arc centerX="225" centerY="225" width="434" height="434" startAngle="242" endAngle="298">
+                <Stroke color="#24a8dcd0" thickness="4" cap="ROUND" />
+            </Arc>
+            <Arc centerX="225" centerY="225" width="434" height="434" startAngle="242" endAngle="244">
+                <Transform target="endAngle" value="242 + 56 * clamp([STEP_PERCENT], 0, 100) / 100" />
+                <Stroke color="#bba8dcd0" thickness="4" cap="ROUND" />
+            </Arc>
+        </PartDraw>
+
+        <!-- Right Edge (4 -> 2 o'clock): Battery Level in Beanie Terracotta -->
+        <PartDraw x="0" y="0" width="450" height="450">
+            <Variant mode="AMBIENT" target="alpha" value="0" />
+            <Arc centerX="225" centerY="225" width="434" height="434" startAngle="62" endAngle="118">
+                <Stroke color="#26e07a47" thickness="4" cap="ROUND" />
+            </Arc>
+            <Arc centerX="225" centerY="225" width="434" height="434" startAngle="116" endAngle="118">
+                <Transform target="startAngle" value="118 - 56 * clamp([BATTERY_PERCENT], 0, 100) / 100" />
+                <Stroke color="#cce07a47" thickness="4" cap="ROUND" />
+            </Arc>
+        </PartDraw>
+
+        <!-- TOP RIM: Bold Curved Editorial Clock Hugging the Circular Bezel! -->
         <PartText x="0" y="0" width="450" height="450">
-            <Variant mode="AMBIENT" target="alpha" value="125" />
-            <TextCircular centerX="225" centerY="225" width="420" height="420" startAngle="-42" endAngle="42" direction="CLOCKWISE" align="CENTER">
-                <Font family="SYNC_TO_DEVICE" size="15" weight="BOLD" color="#bba8dcd0">
-                    <Template>%s.%s %s  •  %s%%
-                        <Parameter expression="[MONTH_Z]" />
-                        <Parameter expression="[DAY_Z]" />
-                        <Parameter expression="[DAY_OF_WEEK_S]" />
-                        <Parameter expression="[BATTERY_PERCENT]" />
+            <Variant mode="AMBIENT" target="alpha" value="230" />
+            <TextCircular centerX="225" centerY="225" width="388" height="388" startAngle="-45" endAngle="45" direction="CLOCKWISE" align="CENTER">
+                <Font family="SYNC_TO_DEVICE" size="38" weight="BOLD" color="#fff7f2e8">
+                    <Template>%s:%s
+                        <Parameter expression="[HOUR_0_23_Z]" />
+                        <Parameter expression="[MINUTE_Z]" />
                     </Template>
                 </Font>
             </TextCircular>
         </PartText>
 
-        <!-- Designer Two-Tone Editorial Clock matching Knitted Bear Palette (Cream + Terracotta Beanie + Sage Cardigan) -->
-        <!-- Hour: Bold Warm Cream -->
-        <PartText x="85" y="34" width="124" height="58">
-            <Variant mode="AMBIENT" target="alpha" value="230" />
-            <Text align="END" ellipsis="FALSE">
-                <Font family="SYNC_TO_DEVICE" size="48" weight="BOLD" color="#fff7f2e8">
-                    <Template>%s<Parameter expression="[HOUR_0_23_Z]" /></Template>
-                </Font>
-            </Text>
-        </PartText>
-
-        <!-- Pulsing Colon: Terracotta Beanie Accent -->
-        <PartText x="209" y="30" width="32" height="58">
-            <Transform target="alpha" value="120 + 135 * ([SECOND] % 2)" />
-            <Variant mode="AMBIENT" target="alpha" value="190" />
-            <Text align="CENTER" ellipsis="FALSE">
-                <Font family="SYNC_TO_DEVICE" size="44" weight="BOLD" color="#ffe07a47">:</Font>
-            </Text>
-        </PartText>
-
-        <!-- Minute: Sleek Sage-Mint Cardigan Accent -->
-        <PartText x="241" y="34" width="124" height="58">
-            <Variant mode="AMBIENT" target="alpha" value="215" />
-            <Text align="START" ellipsis="FALSE">
-                <Font family="SYNC_TO_DEVICE" size="48" weight="NORMAL" color="#ffa8dcd0">
-                    <Template>%s<Parameter expression="[MINUTE_Z]" /></Template>
-                </Font>
-            </Text>
-        </PartText>
+        <!-- BOTTOM RIM: Curved Date + Native Weather + Battery (Right-Side-Up!) -->
+        <Condition>
+            <Expressions>
+                <Expression name="has_weather">[WEATHER.IS_AVAILABLE]</Expression>
+            </Expressions>
+            <Compare expression="has_weather">
+                <PartText x="0" y="0" width="450" height="450">
+                    <Variant mode="AMBIENT" target="alpha" value="130" />
+                    <TextCircular centerX="225" centerY="225" width="414" height="414" startAngle="232" endAngle="128" direction="COUNTER_CLOCKWISE" align="CENTER">
+                        <Font family="SYNC_TO_DEVICE" size="16" weight="BOLD" color="#cca8dcd0">
+                            <Template>%s.%s %s  •  %s°  •  %s%%
+                                <Parameter expression="[MONTH_Z]" />
+                                <Parameter expression="[DAY_Z]" />
+                                <Parameter expression="[DAY_OF_WEEK_S]" />
+                                <Parameter expression="[WEATHER.TEMPERATURE]" />
+                                <Parameter expression="[BATTERY_PERCENT]" />
+                            </Template>
+                        </Font>
+                    </TextCircular>
+                </PartText>
+            </Compare>
+            <Default>
+                <PartText x="0" y="0" width="450" height="450">
+                    <Variant mode="AMBIENT" target="alpha" value="130" />
+                    <TextCircular centerX="225" centerY="225" width="414" height="414" startAngle="225" endAngle="135" direction="COUNTER_CLOCKWISE" align="CENTER">
+                        <Font family="SYNC_TO_DEVICE" size="16" weight="BOLD" color="#cca8dcd0">
+                            <Template>%s.%s %s  •  %s%%
+                                <Parameter expression="[MONTH_Z]" />
+                                <Parameter expression="[DAY_Z]" />
+                                <Parameter expression="[DAY_OF_WEEK_S]" />
+                                <Parameter expression="[BATTERY_PERCENT]" />
+                            </Template>
+                        </Font>
+                    </TextCircular>
+                </PartText>
+            </Default>
+        </Condition>
 
         <!-- Optional Bottom Complication Slot (Weather / Battery / Steps via Customize) -->
         <ComplicationSlot x="125" y="396" width="200" height="36" slotId="1" supportedTypes="SHORT_TEXT EMPTY" isCustomizable="TRUE">

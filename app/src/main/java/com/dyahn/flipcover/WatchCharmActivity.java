@@ -20,8 +20,10 @@ import android.os.Vibrator;
 import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.animation.LinearInterpolator;
@@ -69,6 +71,7 @@ public class WatchCharmActivity extends Activity {
     private ValueAnimator breathAnim;
     private float liveEnergy = 0f;
     private boolean autoStartedThisLaunch = false;
+    private long lastRotaryHapticMs = 0L;
 
     private final ChatHistoryStore.Listener historyListener = this::renderCommittedHistory;
 
@@ -628,11 +631,46 @@ public class WatchCharmActivity extends Activity {
         handler.postDelayed(this::toggleHandsFree, 450L);
     }
 
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent ev) {
+        if (ev != null
+                && ev.getAction() == MotionEvent.ACTION_SCROLL
+                && ev.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)) {
+            float raw = -ev.getAxisValue(MotionEvent.AXIS_SCROLL);
+            if (Math.abs(raw) > 0.001f) {
+                float factor = ViewConfiguration.get(this).getScaledVerticalScrollFactor();
+                int dy = Math.round(raw * Math.max(factor, 72f));
+                if (dy == 0) dy = raw > 0 ? 48 : -48;
+                ScrollView target = (settingsOverlay instanceof ScrollView)
+                        ? (ScrollView) settingsOverlay
+                        : chatScrollView;
+                if (target != null) {
+                    target.smoothScrollBy(0, dy);
+                }
+                vibrateDetentTick();
+                return true;
+            }
+        }
+        return super.dispatchGenericMotionEvent(ev);
+    }
+
+    private void vibrateDetentTick() {
+        long now = System.currentTimeMillis();
+        if (now - lastRotaryHapticMs < 45L) return;
+        lastRotaryHapticMs = now;
+        try {
+            Vibrator vib = getSystemService(Vibrator.class);
+            if (vib != null && vib.hasVibrator()) {
+                vib.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK));
+            }
+        } catch (Exception ignored) {}
+    }
+
     private void vibrateShort() {
         try {
             Vibrator vib = getSystemService(Vibrator.class);
             if (vib != null && vib.hasVibrator()) {
-                vib.vibrate(VibrationEffect.createOneShot(24L, VibrationEffect.DEFAULT_AMPLITUDE));
+                vib.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK));
             }
         } catch (Exception ignored) {}
     }

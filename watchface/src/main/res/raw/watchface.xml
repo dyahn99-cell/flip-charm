@@ -13,41 +13,41 @@
     <Scene backgroundColor="#ff000000">
 
         <!-- Hero Knitted Bear with Native WFF Gyroscope 3D Parallax (zero CPU wake-lock!) -->
-        <Group name="hero_character" x="20" y="42" width="410" height="410" pivotX="0.5" pivotY="0.5">
+        <Group name="hero_character" x="28" y="54" width="394" height="394" pivotX="0.5" pivotY="0.5">
             <Gyro x="12" y="8" angle="4" />
             <ListConfiguration id="avatar_skin">
                 <ListOption id="knit_bear">
                     <!-- Interactive: Full cozy knitted bear (hidden in AOD -> 0 OLED power) -->
-                    <PartImage x="0" y="0" width="410" height="410">
+                    <PartImage x="0" y="0" width="394" height="394">
                         <Variant mode="AMBIENT" target="alpha" value="0" />
                         <Image resource="knit_bear_face" />
                     </PartImage>
-                    <!-- AOD: Ultra-low-power crisp warm-ivory line-art (~5% OLED OPR!) -->
-                    <PartImage x="0" y="0" width="410" height="410" alpha="0">
+                    <!-- AOD: Ultra-low-power crisp warm-ivory line-art (~5.5% OLED OPR!) -->
+                    <PartImage x="0" y="0" width="394" height="394" alpha="0">
                         <Variant mode="AMBIENT" target="alpha" value="195" />
                         <Image resource="knit_bear_face_aod" />
                     </PartImage>
                 </ListOption>
                 <ListOption id="cyan">
-                    <PartImage x="0" y="0" width="410" height="410">
+                    <PartImage x="0" y="0" width="394" height="394">
                         <Variant mode="AMBIENT" target="alpha" value="55" />
                         <Image resource="cyan_face" />
                     </PartImage>
                 </ListOption>
                 <ListOption id="pixel">
-                    <PartImage x="0" y="0" width="410" height="410">
+                    <PartImage x="0" y="0" width="394" height="394">
                         <Variant mode="AMBIENT" target="alpha" value="55" />
                         <Image resource="pixel_face" />
                     </PartImage>
                 </ListOption>
                 <ListOption id="amber">
-                    <PartImage x="0" y="0" width="410" height="410">
+                    <PartImage x="0" y="0" width="394" height="394">
                         <Variant mode="AMBIENT" target="alpha" value="55" />
                         <Image resource="amber_face" />
                     </PartImage>
                 </ListOption>
                 <ListOption id="orb">
-                    <PartImage x="0" y="0" width="410" height="410">
+                    <PartImage x="0" y="0" width="394" height="394">
                         <Variant mode="AMBIENT" target="alpha" value="55" />
                         <Image resource="orb_face" />
                     </PartImage>
@@ -55,24 +55,47 @@
             </ListConfiguration>
         </Group>
 
-        <!-- Clean, Warm-Cream Minimal Clock (AOD-safe crisp visibility!) -->
-        <DigitalClock x="105" y="16" width="240" height="46">
-            <Variant mode="AMBIENT" target="alpha" value="225" />
-            <TimeText format="hh:mm" hourFormat="24" x="0" y="0" width="240" height="46" align="CENTER">
-                <Font family="SYNC_TO_DEVICE" size="38" weight="NORMAL" color="#ffeae4d7" />
-            </TimeText>
-        </DigitalClock>
-
-        <!-- Subtle Date under Clock (e.g. 01.02 SAT) -->
-        <PartText x="125" y="60" width="200" height="24">
-            <Variant mode="AMBIENT" target="alpha" value="120" />
-            <Text align="CENTER" ellipsis="FALSE">
-                <Font family="SYNC_TO_DEVICE" size="15" weight="NORMAL" color="#99a8dcd0">
-                    <Template>%s.%s %s
+        <!-- Curved Bezel Arc: Date + Battery hugging Watch 4 circular rim -->
+        <PartText x="0" y="0" width="450" height="450">
+            <Variant mode="AMBIENT" target="alpha" value="125" />
+            <TextCircular centerX="225" centerY="225" width="420" height="420" startAngle="-42" endAngle="42" direction="CLOCKWISE" align="CENTER">
+                <Font family="SYNC_TO_DEVICE" size="15" weight="BOLD" color="#bba8dcd0">
+                    <Template>%s.%s %s  •  %s%%
                         <Parameter expression="[MONTH_Z]" />
                         <Parameter expression="[DAY_Z]" />
                         <Parameter expression="[DAY_OF_WEEK_S]" />
+                        <Parameter expression="[BATTERY_PERCENT]" />
                     </Template>
+                </Font>
+            </TextCircular>
+        </PartText>
+
+        <!-- Designer Two-Tone Editorial Clock matching Knitted Bear Palette (Cream + Terracotta Beanie + Sage Cardigan) -->
+        <!-- Hour: Bold Warm Cream -->
+        <PartText x="85" y="34" width="124" height="58">
+            <Variant mode="AMBIENT" target="alpha" value="230" />
+            <Text align="END" ellipsis="FALSE">
+                <Font family="SYNC_TO_DEVICE" size="48" weight="BOLD" color="#fff7f2e8">
+                    <Template>%s<Parameter expression="[HOUR_0_23_Z]" /></Template>
+                </Font>
+            </Text>
+        </PartText>
+
+        <!-- Pulsing Colon: Terracotta Beanie Accent -->
+        <PartText x="209" y="30" width="32" height="58">
+            <Transform target="alpha" value="120 + 135 * ([SECOND] % 2)" />
+            <Variant mode="AMBIENT" target="alpha" value="190" />
+            <Text align="CENTER" ellipsis="FALSE">
+                <Font family="SYNC_TO_DEVICE" size="44" weight="BOLD" color="#ffe07a47">:</Font>
+            </Text>
+        </PartText>
+
+        <!-- Minute: Sleek Sage-Mint Cardigan Accent -->
+        <PartText x="241" y="34" width="124" height="58">
+            <Variant mode="AMBIENT" target="alpha" value="215" />
+            <Text align="START" ellipsis="FALSE">
+                <Font family="SYNC_TO_DEVICE" size="48" weight="NORMAL" color="#ffa8dcd0">
+                    <Template>%s<Parameter expression="[MINUTE_Z]" /></Template>
                 </Font>
             </Text>
         </PartText>

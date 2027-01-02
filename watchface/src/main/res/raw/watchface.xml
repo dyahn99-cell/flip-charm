@@ -2,11 +2,11 @@
 <WatchFace width="450" height="450" clipShape="CIRCLE">
     <UserConfigurations>
         <ListConfiguration id="avatar_skin" displayName="캐릭터" defaultValue="knit_bear">
-            <ListOption id="knit_bear" displayName="니트 곰돌이" icon="knit_bear_face" />
-            <ListOption id="cyan" displayName="네온 아이즈" icon="cyan_face" />
-            <ListOption id="pixel" displayName="픽셀 뮤즈" icon="pixel_face" />
-            <ListOption id="amber" displayName="웜 앰버 봇" icon="amber_face" />
-            <ListOption id="orb" displayName="AI 오브" icon="orb_face" />
+            <ListOption id="knit_bear" displayName="니트 곰돌이" icon="knit_bear_face_icon" />
+            <ListOption id="cyan" displayName="네온 아이즈" icon="cyan_face_icon" />
+            <ListOption id="pixel" displayName="픽셀 뮤즈" icon="pixel_face_icon" />
+            <ListOption id="amber" displayName="웜 앰버 봇" icon="amber_face_icon" />
+            <ListOption id="orb" displayName="AI 오브" icon="orb_face_icon" />
         </ListConfiguration>
     </UserConfigurations>
 
@@ -14,31 +14,41 @@
 
         <!-- Hero Knitted Bear with Native WFF Gyroscope 3D Parallax (zero CPU wake-lock!) -->
         <Group name="hero_character" x="20" y="42" width="410" height="410" pivotX="0.5" pivotY="0.5">
-            <Variant mode="AMBIENT" target="alpha" value="55" />
             <Gyro x="12" y="8" angle="4" />
             <ListConfiguration id="avatar_skin">
                 <ListOption id="knit_bear">
+                    <!-- Interactive: Full cozy knitted bear (hidden in AOD -> 0 OLED power) -->
                     <PartImage x="0" y="0" width="410" height="410">
+                        <Variant mode="AMBIENT" target="alpha" value="0" />
                         <Image resource="knit_bear_face" />
+                    </PartImage>
+                    <!-- AOD: Ultra-low-power crisp warm-ivory line-art (~5% OLED OPR!) -->
+                    <PartImage x="0" y="0" width="410" height="410" alpha="0">
+                        <Variant mode="AMBIENT" target="alpha" value="195" />
+                        <Image resource="knit_bear_face_aod" />
                     </PartImage>
                 </ListOption>
                 <ListOption id="cyan">
                     <PartImage x="0" y="0" width="410" height="410">
+                        <Variant mode="AMBIENT" target="alpha" value="55" />
                         <Image resource="cyan_face" />
                     </PartImage>
                 </ListOption>
                 <ListOption id="pixel">
                     <PartImage x="0" y="0" width="410" height="410">
+                        <Variant mode="AMBIENT" target="alpha" value="55" />
                         <Image resource="pixel_face" />
                     </PartImage>
                 </ListOption>
                 <ListOption id="amber">
                     <PartImage x="0" y="0" width="410" height="410">
+                        <Variant mode="AMBIENT" target="alpha" value="55" />
                         <Image resource="amber_face" />
                     </PartImage>
                 </ListOption>
                 <ListOption id="orb">
                     <PartImage x="0" y="0" width="410" height="410">
+                        <Variant mode="AMBIENT" target="alpha" value="55" />
                         <Image resource="orb_face" />
                     </PartImage>
                 </ListOption>
